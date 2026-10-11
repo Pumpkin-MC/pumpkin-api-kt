@@ -1,4 +1,4 @@
-package plugin
+package org.pumpkinmc.plugin
 
 /** Stores callbacks under IDs that Pumpkin can pass back to this plugin. */
 internal class HandlerRegistry<T> {

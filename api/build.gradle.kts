@@ -90,8 +90,8 @@ val generateWitBindings by tasks.registering(Exec::class) {
     dependsOn(installWitBindgen)
     inputs.dir(witDirectory)
     inputs.file(witBindgen)
-    inputs.property("kotlinPackage", "pumpkin")
-    inputs.property("kotlinImports", "plugin.*")
+    inputs.property("kotlinPackage", "org.pumpkinmc.api")
+    inputs.property("kotlinImports", "org.pumpkinmc.plugin.*")
     outputs.dir(generatedBindings)
 
     doFirst {
@@ -107,8 +107,8 @@ val generateWitBindings by tasks.registering(Exec::class) {
     commandLine(
         witBindgen.asFile.absolutePath,
         "kotlin",
-        "--kotlin-imports", "plugin.*",
-        "--kotlin-package-name", "pumpkin",
+        "--kotlin-imports", "org.pumpkinmc.plugin.*",
+        "--kotlin-package-name", "org.pumpkinmc.api",
         witDirectory.asFile.absolutePath,
         "--out-dir", generatedBindings.get().asFile.absolutePath,
     )

@@ -1,7 +1,7 @@
-package plugin
+package org.pumpkinmc.plugin
 
-import pumpkin.Scheduler
-import pumpkin.Server
+import org.pumpkinmc.api.Scheduler
+import org.pumpkinmc.api.Server
 
 /**
  * Schedules Kotlin callbacks through Pumpkin's task scheduler.

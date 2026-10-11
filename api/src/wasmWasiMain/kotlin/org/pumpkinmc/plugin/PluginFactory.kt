@@ -1,4 +1,4 @@
-package plugin
+package org.pumpkinmc.plugin
 
 /**
  * Replaced by the consumer Gradle plugin with a direct reference to the plugin implementation.

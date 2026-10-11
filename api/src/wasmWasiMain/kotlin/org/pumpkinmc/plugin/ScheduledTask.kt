@@ -1,4 +1,4 @@
-package plugin
+package org.pumpkinmc.plugin
 
 /**
  * Handle for a task scheduled through [PluginTasks].

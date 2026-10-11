@@ -49,7 +49,7 @@ kotlin {
 
 pumpkin {
     apiVersion.set("<api-version>")
-    pluginClass.set("example.MyPlugin")
+    pluginClass.set("my_plugin.MyPlugin")
 }
 ```
 
@@ -59,10 +59,10 @@ pumpkin {
 ```kotlin
 package my_plugin
 
-import plugin.PluginMetadata
-import plugin.PumpkinPlugin
-import pumpkin.Context
-import pumpkin.Logging
+import org.pumpkinmc.plugin.PluginMetadata
+import org.pumpkinmc.plugin.PumpkinPlugin
+import org.pumpkinmc.api.Context
+import org.pumpkinmc.api.Logging
 
 class MyPlugin : PumpkinPlugin() {
     override fun metadata() = PluginMetadata(
@@ -102,9 +102,9 @@ The API publishes both a Kotlin/WASI KLIB and a generated-source archive. Curren
 `generatePumpkinPluginBootstrap` generates a factory from `pumpkin.pluginClass`:
 
 ```kotlin
-package plugin
+package org.pumpkinmc.plugin
 
-internal fun createPlugin(): PumpkinPlugin = example.MyPlugin()
+internal fun createPlugin(): PumpkinPlugin = my_plugin.MyPlugin()
 ```
 
 This replaces the API's placeholder factory during consumer compilation. On the first exported callback, the API bridge constructs and caches your plugin instance. Later callbacks use the same instance. The package supplies the generator-specific `PluginRootFunctionsExportsImpl` and `MetadataImpl` bridges.

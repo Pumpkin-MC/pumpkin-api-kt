@@ -1,13 +1,13 @@
-package plugin
+package org.pumpkinmc.plugin
 
-import pumpkin.Command
-import pumpkin.Context
-import pumpkin.Event
-import pumpkin.Metadata
-import pumpkin.PluginRootFunctions
-import pumpkin.Server
-import pumpkin.World
-import pumpkin.runtime.ComponentException
+import org.pumpkinmc.api.Command
+import org.pumpkinmc.api.Context
+import org.pumpkinmc.api.Event
+import org.pumpkinmc.api.Metadata
+import org.pumpkinmc.api.PluginRootFunctions
+import org.pumpkinmc.api.Server
+import org.pumpkinmc.api.World
+import org.pumpkinmc.api.runtime.ComponentException
 
 /** The context passed to plugin lifecycle callbacks. */
 typealias PluginContext = Context.Context

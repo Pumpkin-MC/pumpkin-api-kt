@@ -80,27 +80,29 @@ class PumpkinPlugin : Plugin<Project> {
             group = "build setup"
             description = "Unpacks the published Pumpkin API source snapshot for component compilation."
             from(project.provider { project.zipTree(apiSources.singleFile) })
-            exclude("**/plugin/PluginFactory.kt")
+            exclude("**/org/pumpkinmc/plugin/PluginFactory.kt")
             into(project.layout.buildDirectory.dir("generated/pumpkin-api"))
         }
 
         val pluginBootstrapDirectory = project.layout.buildDirectory.dir("generated/pumpkin-plugin-bootstrap")
-        val pluginFactorySource = pluginBootstrapDirectory.map { it.file("plugin/PluginFactory.kt") }
+        val pluginFactorySource = pluginBootstrapDirectory.map { it.file("org/pumpkinmc/plugin/PluginFactory.kt") }
         val generatePluginBootstrap = project.tasks.register("generatePumpkinPluginBootstrap") {
             group = "build setup"
             description = "Generates the bridge from Pumpkin's WIT exports to the plugin implementation."
             inputs.property("pluginClass", extension.pluginClass)
-            outputs.file(pluginFactorySource)
+            outputs.dir(pluginBootstrapDirectory)
 
             doLast {
                 val pluginClass = checkNotNull(extension.pluginClass.orNull) {
                     "Set pumpkin.pluginClass to your no-argument PumpkinPlugin implementation."
                 }
+                // Own the whole directory, so a factory generated at an older path cannot linger and clash.
+                pluginBootstrapDirectory.get().asFile.deleteRecursively()
                 val output = pluginFactorySource.get().asFile
                 output.parentFile.mkdirs()
                 output.writeText(
                     """
-                    package plugin
+                    package org.pumpkinmc.plugin
 
                     internal fun createPlugin(): PumpkinPlugin = $pluginClass()
                     """.trimIndent() + "\n",

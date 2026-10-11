@@ -1,10 +1,10 @@
 package example
 
-import plugin.PluginMetadata
-import plugin.PumpkinPlugin
+import org.pumpkinmc.plugin.PluginMetadata
+import org.pumpkinmc.plugin.PumpkinPlugin
 
-import pumpkin.Context
-import pumpkin.Logging
+import org.pumpkinmc.api.Context
+import org.pumpkinmc.api.Logging
 
 class ExamplePlugin : PumpkinPlugin() {
     override fun metadata() = PluginMetadata(
