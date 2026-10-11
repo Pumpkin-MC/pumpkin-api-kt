@@ -83,6 +83,37 @@ class MyPlugin : PumpkinPlugin() {
 
 The configured class must extend `PumpkinPlugin` and be constructible without arguments. Override the callbacks your plugin uses; most optional handler defaults throw if invoked without an implementation.
 
+## Registering handlers
+
+Prefer the managed helpers on `PumpkinPlugin` over the raw `handle*` callbacks. They assign handler IDs, route callbacks to your code, close the handles Pumpkin passes in, and clean up when the plugin unloads.
+
+| Helper | Use it for |
+| --- | --- |
+| `tasks` | `afterTicks` and `repeatEveryTicks`, with cancellable `ScheduledTask` handles |
+| `events` | `listen` or `observe` an event, typed through the generated `Events` constants |
+| `commands` | `register` a command tree with `literal` and `argument` branches |
+| `aiGoals` | `attach` a custom `AiGoal` to a mob |
+| `worldGenerators` | `install` a `WorldGenerator` for a world |
+| `ipc` | `send` bytes to another plugin and answer messages with `onMessage` |
+| `cleanup` | `onCleanup` actions that run on unload |
+
+For example, a typed listener that cancels spam chat looks like this:
+
+```kotlin
+events.listen(context, Events.PlayerChatEvent, blocking = true) { _, chat ->
+    if (chat.message.contains("spam")) chat.cancelled = true
+    chat
+}
+```
+
+Callback handlers are `suspend` functions, so plugin code written today also fits the async v0.2 ABI. Under v0.1 a callback must finish without actually suspending. One that does is logged as an error and treated as a failure.
+
+An exception thrown from a callback, or a callback you did not implement, never traps the plugin. The bridge logs the error, closes the handles it was given, and returns a harmless result: events pass through unchanged, commands fail, goals do not run and suggestions are empty.
+
+Pumpkin's v0.1 WIT has no operations to unregister events, commands, AI goals or world generators. Closing a listener or goal handle stops its Kotlin callbacks, but the host registration stays until the plugin unloads.
+
+Keep `metadata()` and your plugin's constructor free of host calls. Pumpkin may read the metadata before `onLoad`.
+
 ## Build and load
 
 From your plugin project:

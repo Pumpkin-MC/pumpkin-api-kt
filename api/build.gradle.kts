@@ -114,9 +114,67 @@ val generateWitBindings by tasks.registering(Exec::class) {
     )
 }
 
+val generatedTypedEvents = layout.buildDirectory.dir("generated/typed-events/wasmWasiMain/kotlin")
+
+val generateTypedEvents by tasks.registering {
+    group = "build"
+    description = "Generates the typed Events table from the event variant in event.wit."
+
+    val eventWit = witDirectory.file("event.wit")
+    inputs.file(eventWit)
+    outputs.dir(generatedTypedEvents)
+
+    doLast {
+        val source = eventWit.asFile.readText()
+        fun body(declaration: String): String =
+            Regex("""$declaration \{(.*?)\n\s*\}""", RegexOption.DOT_MATCHES_ALL)
+                .find(source)?.groupValues?.get(1)
+                ?: error("event.wit has no `$declaration` declaration.")
+        fun pascal(kebab: String) = kebab.split('-').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }
+
+        val cases = Regex("""^\s*([a-z0-9-]+)\(([a-z0-9-]+)\),?\s*$""", RegexOption.MULTILINE)
+            .findAll(body("variant event")).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        val types = Regex("""^\s*([a-z0-9-]+),?\s*$""", RegexOption.MULTILINE)
+            .findAll(body("enum event-type").lines().filterNot { it.trim().startsWith("//") }.joinToString("\n"))
+            .map { it.groupValues[1] }.toSet()
+
+        check(cases.isNotEmpty()) { "No events found in event.wit." }
+        // The typed table pairs three names per event, so any irregularity must fail the build.
+        cases.forEach { (case, payload) ->
+            check(case in types) { "Event `$case` has no matching event-type entry." }
+            check(payload == "$case-data") { "Event `$case` has the unexpected payload `$payload`." }
+        }
+        check(cases.map { it.first }.toSet() == types) {
+            "event-type entries without an event variant: ${types - cases.map { it.first }.toSet()}"
+        }
+
+        val output = generatedTypedEvents.get().asFile.resolve("org/pumpkinmc/plugin/Events.kt")
+        output.parentFile.mkdirs()
+        output.writeText(buildString {
+            appendLine("// Generated from event.wit by the generateTypedEvents task. DO NOT EDIT.")
+            appendLine("package org.pumpkinmc.plugin")
+            appendLine()
+            appendLine("import org.pumpkinmc.api.Event")
+            appendLine()
+            appendLine("/** Every Pumpkin event as a typed [EventKind], for use with [PluginEvents.listen] and [PluginEvents.observe]. */")
+            appendLine("object Events {")
+            for ((case, payload) in cases) {
+                val name = pascal(case)
+                appendLine("    val $name: EventKind<Event.${pascal(payload)}> = EventKind(")
+                appendLine("        Event.EventType.${case.replace('-', '_').uppercase()},")
+                appendLine("        { Event.Event.$name(it) },")
+                appendLine("        { (it as? Event.Event.$name)?.value },")
+                appendLine("    )")
+            }
+            appendLine("}")
+        })
+    }
+}
+
 kotlin {
     sourceSets.named("wasmWasiMain") {
         kotlin.srcDir(generateWitBindings)
+        kotlin.srcDir(generateTypedEvents)
     }
 }
 

@@ -76,6 +76,9 @@ jobs:
           ./gradlew :api:build :gradle-plugin:build :api:publishToMavenLocal :gradle-plugin:publishToMavenLocal \
             -Dmaven.repo.local="$PUMPKIN_CI_REPOSITORY" --build-cache --no-daemon
 
+      - name: Check Kotlin helper suites
+        run: ./gradlew -p tests unitTest --build-cache --no-daemon
+
       - name: Build and validate example component
         run: ./example/gradlew -p example build --build-cache --no-daemon
 
