@@ -1,5 +1,8 @@
 [versions]
 kotlin = "2.4.0"
+mavenPublish = "0.37.0"
 
 [plugins]
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+mavenPublish = { id = "com.vanniktech.maven.publish", version.ref = "mavenPublish" }
+

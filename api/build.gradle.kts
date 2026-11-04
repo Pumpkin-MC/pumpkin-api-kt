@@ -1,4 +1,3 @@
-import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.jvm.tasks.Jar
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import java.util.Properties
@@ -6,7 +5,7 @@ import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    `maven-publish`
+    alias(libs.plugins.mavenPublish)
 }
 
 group = "org.pumpkinmc"
@@ -27,12 +26,11 @@ kotlin {
     }
 }
 
-publishing {
-    publications.named<MavenPublication>("kotlinMultiplatform") {
-        artifactId = "pumpkin-api-kt"
-    }
-    publications.named<MavenPublication>("wasmWasi") {
-        artifactId = "pumpkin-api-kt-wasm-wasi"
+mavenPublishing {
+    coordinates("org.pumpkinmc", "pumpkin-api-kt", version.toString())
+    pom {
+        name.set("Pumpkin Plugin API for Kotlin")
+        description.set("Kotlin/Wasm (WASI) plugin API bindings for the Pumpkin Minecraft server.")
     }
 }
 

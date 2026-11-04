@@ -3,7 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     `kotlin-dsl`
     `java-gradle-plugin`
-    `maven-publish`
+    alias(libs.plugins.mavenPublish)
 }
 
 group = "org.pumpkinmc"
@@ -13,14 +13,29 @@ base {
     archivesName.set("pumpkin-api-kt-gradle-plugin")
 }
 
+mavenPublishing {
+    coordinates("org.pumpkinmc", "pumpkin-api-kt-gradle-plugin", version.toString())
+    pom {
+        name.set("Pumpkin Kotlin Gradle Plugin")
+        description.set("Gradle plugin that builds Kotlin/Wasm Pumpkin plugins from the published API source snapshot.")
+    }
+}
+
 repositories {
     gradlePluginPortal()
     mavenCentral()
 }
 
+val pluginVersion = provider { version.toString() }
+
 tasks.processResources {
+    inputs.property("pumpkinApiVersion", pluginVersion)
     from(rootProject.layout.projectDirectory.file("gradle/tool-versions.properties")) {
         into("io/github/pumpkinmc/gradle")
+    }
+    doLast {
+        destinationDir.resolve("io/github/pumpkinmc/gradle/tool-versions.properties")
+            .appendText("\npumpkinApiVersion=${pluginVersion.get()}\n")
     }
 }
 
