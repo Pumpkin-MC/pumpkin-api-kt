@@ -7,8 +7,8 @@ private val reportedUnhandled = mutableSetOf<String>()
 /**
  * Logs a failure from a plugin callback.
  *
- * A trap kills the whole plugin instance, so the export bridge reports failures and returns
- * a benign result instead. Logging errors are swallowed so reporting never causes a second failure.
+ * The export bridge catches callback errors so they do not trap the plugin.
+ * Errors while logging are ignored so reporting does not cause another failure.
  */
 internal fun reportCallbackFailure(callback: String, failure: Throwable) {
     val detail = failure.message ?: failure::class.simpleName ?: "unknown error"
@@ -16,25 +16,25 @@ internal fun reportCallbackFailure(callback: String, failure: Throwable) {
 }
 
 /**
- * Logs that Pumpkin invoked a callback the plugin never implemented.
+ * Logs a call to a callback that has no implementation.
  *
- * This is reported once per callback, because per-tick callbacks would otherwise flood the log.
+ * Each callback is reported once so repeated calls do not fill the log.
  */
 internal fun reportUnhandledCallback(callback: String) {
     if (!reportedUnhandled.add(callback)) return
     log(
-        "Plugin callback $callback was invoked but is not implemented. " +
-            "Override it, or register handlers through the managed helpers instead.",
+        "Plugin callback $callback is not implemented. " +
+            "Override it or register a callback through the plugin helpers.",
     )
 }
 
-/** Closes every handle, ignoring failures. Closing an already closed handle does nothing. */
+/** Attempts to close each handle and ignores any errors. */
 internal fun closeQuietly(vararg handles: AutoCloseable?) {
     for (handle in handles) {
         try {
             handle?.close()
         } catch (_: Throwable) {
-            // The callback has already failed or finished. There is nothing more to do with the handle.
+            // Keep closing the remaining handles if one fails.
         }
     }
 }
@@ -43,6 +43,6 @@ private fun log(message: String) {
     try {
         Logging.log(Logging.Level.ERROR, message)
     } catch (_: Throwable) {
-        // Logging must never fail a callback.
+        // Do not let a logging error escape the callback.
     }
 }

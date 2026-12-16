@@ -1,6 +1,7 @@
 package org.pumpkinmc.plugin
 
 import kotlin.test.*
+import kotlinx.coroutines.runBlocking
 import org.pumpkinmc.api.Command
 import org.pumpkinmc.api.Context
 import org.pumpkinmc.api.Server
@@ -33,9 +34,11 @@ class PluginCommandsTest {
     }
 
     private val context = Context.Context()
-    private fun PluginCommands.run(id: UInt): Result<Int> = dispatchExecution(
-        id, Command.CommandSender(), Server.Server(), Command.ConsumedArgs(),
-    ) { _, _, _ -> error("Unexpected manual dispatch") }
+    private fun PluginCommands.run(id: UInt): Result<Int> = runBlocking {
+        dispatchExecution(id, Command.CommandSender(), Server.Server(), Command.ConsumedArgs()) { _, _, _ ->
+            error("Unexpected manual dispatch")
+        }
+    }
 
     @Test fun `callbacks exist during registration and resources transfer once`() {
         val host = Host()
@@ -116,7 +119,7 @@ class PluginCommandsTest {
         assertEquals(1, host.nodes.single().drops)
     }
 
-    @Test fun `managed inputs close even when callback throws and failure is encodable`() {
+    @Test fun `managed inputs close even when callback throws and failure is encodable`() = runBlocking<Unit> {
         val host = Host()
         val commands = PluginCommands(host)
         commands.register(context, listOf("example"), "", "") {
@@ -131,7 +134,7 @@ class PluginCommandsTest {
         assertEquals(listOf(1, 1, 1), listOf(sender.drops, server.drops, args.drops))
     }
 
-    @Test fun `manual callbacks keep ownership and typed failures pass through`() {
+    @Test fun `manual callbacks keep ownership and typed failures pass through`() = runBlocking<Unit> {
         val commands = PluginCommands(Host())
         val sender = Command.CommandSender()
         val server = Server.Server()

@@ -19,22 +19,21 @@ typealias PluginContext = Context.Context
  * Provide [metadata] and use [onLoad] for registration and setup. Override the
  * callbacks your plugin needs. [tasks] manages scheduling and callback IDs for you.
  *
- * A callback that Pumpkin invokes without an implementation logs one error and returns
- * a harmless result: events pass through unchanged, commands fail, goals do not run and
- * suggestions are empty. An exception thrown from any callback is logged and handled the
- * same way, because letting it escape would trap and disable the whole plugin. Handles
- * passed to the failed callback are closed.
+ * Unimplemented handlers log one error per callback. Events return unchanged, commands
+ * fail, goals do not run and suggestions are empty. Errors from these handlers are also
+ * logged and caught by the export bridge so they do not trap the plugin.
+ * Handles passed to a failed handler are closed during recovery.
  */
 abstract class PumpkinPlugin {
 
-    /** Use these cleanup actions to release resources owned by this plugin. */
+    /** Runs cleanup actions after unload or a failed load. */
     val cleanup = PluginCleanup()
 
     private val loadContexts = mutableListOf<PluginContext>()
     private var resourcesClosed = false
 
     internal fun retainLoadContext(context: PluginContext) {
-        check(!resourcesClosed) { "Cannot load a plugin after cleanup." }
+        check(!resourcesClosed) { "Cannot load this plugin after its resources have been cleaned up" }
         loadContexts.add(context)
     }
 
@@ -49,7 +48,7 @@ abstract class PumpkinPlugin {
         var result = finishWithCleanup(tasks.close(), cleanup.close())
         val contexts = loadContexts.toList()
         loadContexts.clear()
-        // Lifecycle contexts must outlive every user action, including initPlugin registrations.
+        // Keep contexts open until tasks and user cleanup have finished.
         for (context in contexts) {
             result = finishWithCleanup(result, runCatching { context.close() })
         }
@@ -58,26 +57,26 @@ abstract class PumpkinPlugin {
 
 
 
-    /** This helper manages command execution and suggestion callbacks. Manual command IDs must be below `0x8000_0000u`. */
+    /** Registers commands and their execution and suggestion callbacks. Manual command IDs must be below `0x8000_0000u`. */
     val commands = PluginCommands()
-    /** This helper assigns callback IDs and dispatches custom world generation requests. */
+    /** Registers world generators and handles their callbacks. */
     val worldGenerators = PluginWorldGenerators()
 
     internal val taskHandlers = HandlerRegistry<(Server.Server) -> Unit>()
-    internal val eventHandlers = HandlerRegistry<suspend (Server.Server, Event.Event) -> Event.Event>()
+    internal val eventHandlers = HandlerRegistry<(Server.Server, Event.Event) -> Unit>()
 
-    /** Use this helper to message other plugins and answer messages sent to this one. */
+    /** Sends messages to other plugins and handles incoming messages. */
     val ipc = PluginIpc()
 
-    /** This helper dispatches event callbacks automatically and releases them when this plugin unloads. */
+    /** Registers event listeners and releases their callbacks on unload. */
     val events = PluginEvents(eventHandlers)
 
     /** Closed listeners return the incoming event unchanged. Manual IDs retain their callback. */
-    internal fun dispatchEvent(eventId: UInt, server: Server.Server, event: Event.Event): Event.Event =
+    internal fun dispatchEvent(eventId: UInt, server: Server.Server, event: Event.Event) =
         events.dispatch(eventId, server, event, ::handleEvent)
 
     /**
-     * Use this scheduler to manage callbacks owned by your plugin.
+     * Schedules tasks for this plugin.
      *
      * Tasks scheduled through this API are dispatched automatically and cleaned up
      * when they complete, are cancelled, or the plugin is unloaded.
@@ -92,7 +91,7 @@ abstract class PumpkinPlugin {
         tasks.dispatch(handlerId, server) { handleTask(handlerId, server) }
     }
 
-    /** This helper manages callback IDs for custom mob goals. */
+    /** Attaches custom mob goals and handles their callbacks. */
     val aiGoals = PluginAiGoals()
 
     /**
@@ -183,23 +182,17 @@ abstract class PumpkinPlugin {
     /**
      * Handles an event registered directly through the WIT bindings.
      *
-     * Manual IDs must be below `0x8000_0000u`. Return the incoming event when no
-     * changes are needed. The returned event's resources transfer to Pumpkin.
-     * Release the server handle and any event resources you discard.
-     *
-     * @param eventId handler ID assigned by the registration
-     * @param server server dispatching the event
-     * @param event incoming event
-     * @return the event to pass back to Pumpkin
+     * Manual IDs must be below `0x8000_0000u`. Release the server handle after use.
+     * The event is borrowed for the duration of this callback. Do not retain or
+     * close it. Use its setters only in blocking listeners.
      */
     open fun handleEvent(
         eventId: UInt,
         server: Server.Server,
         event: Event.Event,
-    ): Event.Event {
+    ) {
         closeQuietly(server)
         reportUnhandledCallback("handleEvent")
-        return event
     }
 
     /**
@@ -220,15 +213,15 @@ abstract class PumpkinPlugin {
     /**
      * Receives a message from another plugin and returns a reply.
      *
-     * The default returns a failure indicating that this plugin does not receive
-     * messages. Use a string-valued [ComponentException] for WIT-compatible failures.
+     * The default rejects the message. Return a [ComponentException] containing a string
+     * to send an error through the WIT bindings.
      *
      * @param sender ID of the sending plugin
      * @param message message bytes
      * @return reply bytes, or a failure describing why the message could not be handled
      */
     open fun handleIpcMessage(sender: String, message: List<UByte>): Result<List<UByte>> =
-        Result.failure(ComponentException("This plugin cannot receive messages."))
+        Result.failure(ComponentException("This plugin has no message handler"))
 
     /**
      * Checks whether a directly registered custom goal may start.
@@ -312,23 +305,23 @@ typealias PluginMetadata = Metadata.PluginMetadata
 
 private var pluginInstance: PumpkinPlugin? = null
 
-private fun requirePlugin(): PumpkinPlugin = pluginInstance ?: createPlugin().also {
+internal fun requirePlugin(): PumpkinPlugin = pluginInstance ?: createPlugin().also {
     pluginInstance = it
 }
 
-private fun unavailableCommand(text: String = "This command is not available.") =
+private fun unavailableCommand(text: String = "This command is unavailable") =
     Command.CommandError.CommandFailed(Text.TextComponent.text(text))
 
 private fun noSuggestions(request: Command.SuggestionRequest) =
     Command.CommandSuggestions(request.start, request.cursor - request.start, emptyList())
 
 /**
- * Runs an export body, turning any exception into a logged failure and a benign result.
+ * Runs an export body, turning any exception into a logged failure and a fallback result.
  *
  * An exception that escapes an export traps the whole plugin instance. [recover] releases the
  * callback's handles and builds the result Pumpkin receives instead.
  */
-private inline fun <T> guarded(callback: String, recover: () -> T, body: () -> T): T =
+internal inline fun <T> guarded(callback: String, recover: () -> T, body: () -> T): T =
     try {
         body()
     } catch (failure: Throwable) {
@@ -340,16 +333,15 @@ private fun lifecycleResult(result: Result<Unit>): Result<Unit> {
     val failure = result.exceptionOrNull() ?: return result
     if (failure is ComponentException && failure.value is String) return result
     val message = if (failure is ComponentException) {
-        failure.value?.toString() ?: "Plugin lifecycle callback failed."
+        failure.value?.toString() ?: "Plugin load or unload failed"
     } else failure.message ?: failure.toString()
     return Result.failure(ComponentException(message).also { it.addSuppressed(failure) })
 }
 
 /**
- * This bridge implements the WIT exports used by the generated bindings. Plugin authors extend [PumpkinPlugin]
- * and configure pumpkin.pluginClass.
- * 
- * The generated bootstrap supplies the instance automatically.
+ * Routes the generated WIT exports to your [PumpkinPlugin] implementation.
+ *
+ * Set `pumpkin.pluginClass` in the Gradle build. The generated factory creates the instance.
  */
 internal class PluginRootFunctionsExportsImpl {
 
@@ -391,7 +383,7 @@ internal class PluginRootFunctionsExportsImpl {
             })
         }
 
-        override fun handleCommand(
+        override suspend fun handleCommand(
             commandId: UInt,
             sender: Command.CommandSender,
             server: Server.Server,
@@ -400,7 +392,7 @@ internal class PluginRootFunctionsExportsImpl {
             "handleCommand",
             recover = {
                 closeQuietly(sender, server, args)
-                Result.failure(ComponentException(unavailableCommand("Command execution failed.")))
+                Result.failure(ComponentException(unavailableCommand("The command failed")))
             },
         ) {
             val plugin = requirePlugin()
@@ -409,9 +401,10 @@ internal class PluginRootFunctionsExportsImpl {
             }
         }
 
-        override fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event): Event.Event =
-            guarded("handleEvent", recover = { closeQuietly(server); event }) {
-                requirePlugin().dispatchEvent(eventId, server, event)
+        override fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event) =
+            guarded("handleEvent", recover = { closeQuietly(server) }) {
+                // The host owns the event. Release the guest's borrowed handle before returning.
+                event.use { requirePlugin().dispatchEvent(eventId, server, it) }
             }
 
         override fun handleCommandSuggestion(
@@ -434,10 +427,10 @@ internal class PluginRootFunctionsExportsImpl {
                 requirePlugin().dispatchTask(handlerId, server)
             }
 
-        override fun handleIpcMessage(sender: String, message: List<UByte>): Result<List<UByte>> =
+        override suspend fun handleIpcMessage(sender: String, message: List<UByte>): Result<List<UByte>> =
             guarded(
                 "handleIpcMessage",
-                recover = { Result.failure(ComponentException("The plugin failed while handling the message.")) },
+                recover = { Result.failure(ComponentException("The plugin could not handle the message")) },
             ) {
                 val plugin = requirePlugin()
                 plugin.ipc.dispatch(sender, message) { plugin.handleIpcMessage(sender, message) }
@@ -496,7 +489,7 @@ internal class PluginRootFunctionsExportsImpl {
     }
 }
 
-/** This bridge implements the WIT metadata export used by the generated bindings. */
+/** Returns plugin metadata through the generated WIT bindings. */
 internal class MetadataImpl {
     companion object : Metadata {
         override fun getMetadata() = requirePlugin().metadata()

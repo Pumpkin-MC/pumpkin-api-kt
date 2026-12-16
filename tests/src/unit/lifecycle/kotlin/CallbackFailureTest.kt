@@ -1,9 +1,12 @@
 package org.pumpkinmc.plugin
 
 import kotlin.test.*
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.BeforeEach
 import org.pumpkinmc.api.Command
 import org.pumpkinmc.api.Event
+import org.pumpkinmc.api.Gametest
+import org.pumpkinmc.api.GametestCallbacks
 import org.pumpkinmc.api.Logging
 import org.pumpkinmc.api.Server
 import org.pumpkinmc.api.World
@@ -16,7 +19,7 @@ class CallbackFailureTest {
 
     private class ThrowingPlugin : BarePlugin() {
         val failure = IllegalStateException("boom")
-        override fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event): Event.Event = throw failure
+        override fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event) = throw failure
         override fun handleTask(handlerId: UInt, server: Server.Server) = throw failure
         override fun handleCommand(
             commandId: UInt, sender: Command.CommandSender, server: Server.Server, args: Command.ConsumedArgs,
@@ -53,7 +56,8 @@ class CallbackFailureTest {
     @Test fun unimplementedEventPassesThroughAndReleasesTheServer() {
         val server = Server.Server()
         val event = Event.Event()
-        assertSame(event, bridge.handleEvent(100u, server, event))
+        bridge.handleEvent(100u, server, event)
+        assertEquals(1, event.closes)
         assertEquals(1, server.closes)
         assertEquals(1, Logging.messages.count { "handleEvent" in it && "not implemented" in it })
     }
@@ -64,7 +68,7 @@ class CallbackFailureTest {
         assertEquals(1, server.closes)
     }
 
-    @Test fun unimplementedCommandFailsWithAWitErrorAndReleasesEveryHandle() {
+    @Test fun unimplementedCommandFailsWithAWitErrorAndReleasesEveryHandle() = runBlocking<Unit> {
         val sender = Command.CommandSender()
         val server = Server.Server()
         val args = Command.ConsumedArgs()
@@ -113,14 +117,16 @@ class CallbackFailureTest {
     @Test fun aBrokenLoggerNeverFailsACallback() {
         Logging.failure = IllegalStateException("logger is down")
         val event = Event.Event()
-        assertSame(event, bridge.handleEvent(1u, Server.Server(), event))
+        bridge.handleEvent(1u, Server.Server(), event)
+        assertEquals(1, event.closes)
     }
 
-    @Test fun throwingEventHandlerReturnsTheEventAndIsLogged() {
+    @Test fun throwingEventHandlerIsLoggedAndReleasesServer() {
         val plugin = ThrowingPlugin().also(::install)
         val server = Server.Server()
         val event = Event.Event()
-        assertSame(event, bridge.handleEvent(100u, server, event))
+        bridge.handleEvent(100u, server, event)
+        assertEquals(1, event.closes)
         assertEquals(1, server.closes)
         assertTrue(Logging.messages.single().contains(plugin.failure.message!!))
     }
@@ -132,7 +138,7 @@ class CallbackFailureTest {
         assertEquals(1, server.closes)
     }
 
-    @Test fun throwingCommandBecomesACommandFailure() {
+    @Test fun throwingCommandBecomesACommandFailure() = runBlocking<Unit> {
         install(ThrowingPlugin())
         val sender = Command.CommandSender()
         val server = Server.Server()
@@ -151,7 +157,7 @@ class CallbackFailureTest {
         assertEquals(3u, suggestions.length)
     }
 
-    @Test fun throwingIpcHandlerBecomesAStringFailure() {
+    @Test fun throwingIpcHandlerBecomesAStringFailure() = runBlocking<Unit> {
         install(ThrowingPlugin())
         val failure = assertIs<ComponentException>(bridge.handleIpcMessage("other", emptyList()).exceptionOrNull())
         assertIs<String>(failure.value)
@@ -173,5 +179,46 @@ class CallbackFailureTest {
         val chunk = World.ChunkBuffer()
         bridge.handleGeneratePhase(1u, World.GenerationPhase.TERRAIN, chunk)
         assertEquals(1, chunk.closes)
+    }
+
+    @Test fun gameTestCallbacksTransferOwnedTestsAndReleaseBorrowedEntities() {
+        val calls = mutableListOf<UInt>()
+        val owned = Gametest.Test()
+        val borrowed = World.Entity()
+        install(object : BarePlugin(), GametestCallbacks {
+            override fun invokeVoid(callback: Gametest.VoidCallbackId) { calls += callback.id }
+            override fun invokeTest(callback: Gametest.TestCallbackId, test: Gametest.Test) {
+                assertSame(owned, test)
+                calls += callback.id
+            }
+            override fun invokeAsyncTest(callback: Gametest.AsyncTestCallbackId, test: Gametest.Test) {
+                calls += callback.id
+                error("GameTest failed")
+            }
+            override fun invokeBlockPredicate(callback: Gametest.BlockPredicateCallbackId, permutation: World.BlockState) =
+                callback.id == 4u
+            override fun invokeEntityPredicate(callback: Gametest.EntityPredicateCallbackId, entity: World.Entity) =
+                callback.id == 5u && entity === borrowed && entity.closes == 0
+        })
+        val failed = Gametest.Test()
+        with(GametestCallbacksImpl) {
+            invokeVoid(Gametest.VoidCallbackId(1u))
+            invokeTest(Gametest.TestCallbackId(2u), owned)
+            invokeAsyncTest(Gametest.AsyncTestCallbackId(3u), failed)
+            assertTrue(invokeBlockPredicate(Gametest.BlockPredicateCallbackId(4u), World.BlockState()))
+            assertTrue(invokeEntityPredicate(Gametest.EntityPredicateCallbackId(5u), borrowed))
+        }
+        assertEquals(listOf(1u, 2u, 3u), calls)
+        assertEquals(0, owned.closes)
+        assertEquals(1, failed.closes)
+        assertEquals(1, borrowed.closes)
+        assertTrue(Logging.messages.single().contains("GameTest failed"))
+    }
+
+    @Test fun missingGameTestHandlerStillReleasesTheBorrow() {
+        val entity = World.Entity()
+        assertFalse(GametestCallbacksImpl.invokeEntityPredicate(Gametest.EntityPredicateCallbackId(1u), entity))
+        assertEquals(1, entity.closes)
+        assertTrue(Logging.messages.single().contains("GametestCallbacks"))
     }
 }

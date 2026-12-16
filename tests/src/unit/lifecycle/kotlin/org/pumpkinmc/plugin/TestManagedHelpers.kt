@@ -5,16 +5,16 @@ import org.pumpkinmc.api.Event
 import org.pumpkinmc.api.Server
 import org.pumpkinmc.api.World
 
-// Narrow helper doubles let this project test the production bridge after integration.
-// Each actual helper's callback/ownership behavior has a separate test suite.
+// These test helpers let the lifecycle suite run the production export bridge.
+// Each helper has its own suite for callback behavior and handle ownership.
 class PluginEvents internal constructor(
-    handlers: HandlerRegistry<suspend (Server.Server, Event.Event) -> Event.Event>,
+    handlers: HandlerRegistry<(Server.Server, Event.Event) -> Unit>,
 ) {
     var closes = 0
     var dispatches = 0
     internal fun close() { closes++ }
     internal fun dispatch(id: UInt, server: Server.Server, event: Event.Event,
-        manual: (UInt, Server.Server, Event.Event) -> Event.Event): Event.Event {
+        manual: (UInt, Server.Server, Event.Event) -> Unit) {
         dispatches++
         return manual(id, server, event)
     }

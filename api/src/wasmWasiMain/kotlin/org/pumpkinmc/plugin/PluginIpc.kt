@@ -16,11 +16,10 @@ import org.pumpkinmc.api.runtime.ComponentException
  * val reply = ipc.send("other-plugin", "ping".encodeToByteArray()).getOrNull()
  * ```
  *
- * The handler is `suspend` so it carries over to the async v0.2 ABI. Under v0.1 it must finish
- * without suspending.
+ * A handler may suspend while sending another message, including a reply to the original sender.
  */
 class PluginIpc internal constructor(
-    private val sendMessage: (String, List<UByte>) -> Result<Result<List<UByte>>> =
+    private val sendMessage: suspend (String, List<UByte>) -> Result<Result<List<UByte>>> =
         { recipient, message -> Ipc.sendIpcMessage(recipient, message) },
 ) {
     private var handler: (suspend (sender: String, message: ByteArray) -> ByteArray)? = null
@@ -29,9 +28,9 @@ class PluginIpc internal constructor(
     /**
      * Answers messages other plugins send to this one.
      *
-     * Return the reply bytes, which may be empty. Throw [IpcException] to reject a message; its text
-     * reaches the sender as the error. Any other exception is logged and the sender receives a
-     * generic failure. Calling this again replaces the previous handler.
+     * Return the reply bytes, which may be empty. Throw [IpcException] to reject a message.
+     * The sender receives the exception message as the error. Other exceptions are logged,
+     * and the sender receives a generic failure. Calling this again replaces the previous handler.
      *
      * Without a handler, incoming messages are rejected.
      *
@@ -39,7 +38,7 @@ class PluginIpc internal constructor(
      * @throws IllegalStateException if the plugin has unloaded
      */
     fun onMessage(handler: suspend (sender: String, message: ByteArray) -> ByteArray) {
-        check(!closed) { "Cannot register an IPC handler after plugin unload." }
+        check(!closed) { "Cannot register an IPC handler after the plugin has unloaded" }
         this.handler = handler
     }
 
@@ -53,40 +52,39 @@ class PluginIpc internal constructor(
      *
      * @param recipient the other plugin's name
      * @param message bytes to deliver
-     * @return the reply bytes, or a failure carrying an [IpcException]. The failure covers an
-     *   unknown recipient, a recipient that has no handler, and a recipient that rejects the message.
+     * @return reply bytes, or an [IpcException] if delivery fails or the recipient rejects the message
      */
-    fun send(recipient: String, message: ByteArray): Result<ByteArray> {
+    suspend fun send(recipient: String, message: ByteArray): Result<ByteArray> {
         val delivery = sendMessage(recipient, message.toUByteList())
         val reply = delivery.getOrElse {
-            return Result.failure(IpcException("Plugin '$recipient' could not be reached."))
+            return Result.failure(IpcException("Could not send a message to plugin '$recipient'"))
         }
         return reply.fold(
             onSuccess = { Result.success(it.toByteArray()) },
-            onFailure = { Result.failure(IpcException((it as? ComponentException)?.value?.toString() ?: "Message rejected.")) },
+            onFailure = { Result.failure(IpcException((it as? ComponentException)?.value?.toString() ?: "The message was rejected")) },
         )
     }
 
     /**
      * Routes an incoming message to the handler, or to [manual] when none is registered.
      *
-     * [IpcException] becomes a clean rejection. Other exceptions propagate to the export bridge,
+     * [IpcException] returns its message to the sender. Other exceptions propagate to the export bridge,
      * which logs them and returns a generic failure.
      */
-    internal fun dispatch(
+    internal suspend fun dispatch(
         sender: String,
         message: List<UByte>,
         manual: () -> Result<List<UByte>>,
     ): Result<List<UByte>> {
         val current = handler ?: return manual()
         return try {
-            Result.success(runCallback { current(sender, message.toByteArray()) }.toUByteList())
+            Result.success(current(sender, message.toByteArray()).toUByteList())
         } catch (rejection: IpcException) {
-            Result.failure(ComponentException(rejection.message ?: "Message rejected."))
+            Result.failure(ComponentException(rejection.message ?: "The message was rejected"))
         }
     }
 
-    /** Drops the handler and prevents a new one. */
+    /** Removes the handler and prevents new registrations. */
     internal fun close() {
         closed = true
         handler = null

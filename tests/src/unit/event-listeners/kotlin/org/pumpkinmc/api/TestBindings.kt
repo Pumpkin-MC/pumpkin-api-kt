@@ -8,8 +8,8 @@ object Server {
     }
 }
 object Event {
-    class Event(val value: Int)
-    enum class EventType { PLAYER_JOIN_EVENT }
+    class Event(var value: Int)
+    enum class EventType { PLAYER_JOIN }
     enum class EventPriority { HIGHEST, HIGH, NORMAL, LOW, LOWEST }
 }
 object Context {

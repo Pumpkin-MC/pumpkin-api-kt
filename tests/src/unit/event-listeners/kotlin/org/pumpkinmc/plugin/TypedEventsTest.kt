@@ -8,12 +8,21 @@ import org.pumpkinmc.api.Server
 class TypedEventsTest {
     private val context = Context.Context()
     private val server = Server.Server()
-    private val type = Event.EventType.PLAYER_JOIN_EVENT
+    private val type = Event.EventType.PLAYER_JOIN
 
-    // A payload of 99 stands in for an event that arrives as a different variant.
-    private val kind = EventKind<Int>(type, { Event.Event(it) }, { if (it.value == 99) null else it.value })
+    private class Payload(var value: Int)
+    private var writes = 0
+    private val kind = EventKind<Payload>(
+        type,
+        { Result.success(Payload(it.value)) },
+        { event, data ->
+            writes++
+            event.value = data.value
+            Result.success(Unit)
+        },
+    )
 
-    private fun dispatch(events: PluginEvents, id: UInt, event: Event.Event): Event.Event =
+    private fun dispatch(events: PluginEvents, id: UInt, event: Event.Event) =
         events.dispatch(id, server, event) { _, _, _ -> error("Unexpected manual dispatch") }
 
     private fun registered(block: (PluginEvents, () -> UInt) -> Unit) {
@@ -27,32 +36,49 @@ class TypedEventsTest {
         val events = PluginEvents(HandlerRegistry()) { _, _, actualType, priority, blocking ->
             seen = listOf(actualType, priority, blocking)
         }
-        events.listen(context, kind, Event.EventPriority.LOW, blocking = true) { _, payload -> payload }
+        events.listen(context, kind, Event.EventPriority.LOW, blocking = true) { _, _ -> }
         assertEquals(listOf<Any>(type, Event.EventPriority.LOW, true), seen)
     }
 
-    @Test fun handlerReceivesThePayloadAndItsResultIsRewrapped() = registered { events, id ->
-        events.listen(context, kind) { actualServer, payload ->
+    @Test fun blockingListenerWritesTheUpdatedPayloadOnce() = registered { events, id ->
+        events.listen(context, kind, blocking = true) { actualServer, payload ->
             assertSame(server, actualServer)
-            assertEquals(7, payload)
-            payload + 1
+            payload.value++
         }
-        assertEquals(8, dispatch(events, id(), Event.Event(7)).value)
+        val event = Event.Event(7)
+        dispatch(events, id(), event)
+        assertEquals(8, event.value)
+        assertEquals(1, writes)
     }
 
-    @Test fun anEventOfAnotherVariantIsReturnedUnchangedWithoutCallingTheHandler() = registered { events, id ->
-        var calls = 0
-        events.listen(context, kind) { _, payload -> calls++; payload }
-        val foreign = Event.Event(99)
-        assertSame(foreign, dispatch(events, id(), foreign))
-        assertEquals(0, calls)
+    @Test fun rejectedGetterSkipsTheHandlerAndReleasesTheServer() = registered { events, id ->
+        val failure = IllegalStateException("wrong event type")
+        val rejected = EventKind(type, { Result.failure<Payload>(failure) }, kind.write)
+        events.listen(context, rejected, blocking = true) { _, _ -> fail("Unexpected callback") }
+        assertSame(failure, assertFails { dispatch(events, id(), Event.Event(1)) })
+        assertEquals(0, writes)
+        assertEquals(1, server.closes)
     }
 
-    @Test fun observeSeesThePayloadAndPassesItOnUntouched() = registered { events, id ->
+    @Test fun rejectedWriteReachesTheExportBridge() = registered { events, id ->
+        val failure = IllegalStateException("read-only event")
+        val rejected = EventKind(type, kind.read, { _, _ -> Result.failure(failure) })
+        events.listen(context, rejected, blocking = true) { _, payload -> payload.value++ }
+        assertSame(failure, assertFails { dispatch(events, id(), Event.Event(1)) })
+        assertEquals(1, server.closes)
+    }
+
+    @Test fun observerNeverWritesBack() = registered { events, id ->
         var observed = 0
-        events.observe(context, kind) { _, payload -> observed = payload }
-        assertEquals(5, dispatch(events, id(), Event.Event(5)).value)
+        events.observe(context, kind) { _, payload ->
+            observed = payload.value
+            payload.value++
+        }
+        val event = Event.Event(5)
+        dispatch(events, id(), event)
+        assertEquals(5, event.value)
         assertEquals(5, observed)
+        assertEquals(0, writes)
     }
 
     @Test fun observeRegistersANonblockingListener() {
@@ -63,10 +89,12 @@ class TypedEventsTest {
     }
 
     @Test fun closingATypedListenerRetiresItLikeAnyOther() = registered { events, id ->
-        val listener = events.listen(context, kind) { _, payload -> payload + 1 }
+        val listener = events.listen(context, kind, blocking = true) { _, payload -> payload.value++ }
         val event = Event.Event(1)
-        assertEquals(2, dispatch(events, id(), event).value)
+        dispatch(events, id(), event)
         listener.close()
-        assertSame(event, dispatch(events, id(), event))
+        dispatch(events, id(), event)
+        assertEquals(2, event.value)
+        assertEquals(1, writes)
     }
 }

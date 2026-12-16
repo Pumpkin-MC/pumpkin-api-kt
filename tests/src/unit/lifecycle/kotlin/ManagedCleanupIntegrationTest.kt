@@ -1,6 +1,7 @@
 package org.pumpkinmc.plugin
 
 import kotlin.test.*
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.BeforeEach
 import org.pumpkinmc.api.Command
 import org.pumpkinmc.api.Context
@@ -31,9 +32,8 @@ class ManagedCleanupIntegrationTest {
             manualCalls += "suggestion:$handlerId"
             return suggestions
         }
-        override fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event): Event.Event {
+        override fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event) {
             manualCalls += "event:$eventId"
-            return event
         }
         override fun handleTask(handlerId: UInt, server: Server.Server) { manualCalls += "task:$handlerId" }
         override fun handleAiGoalCanStart(goalId: UInt, server: Server.Server, entity: World.Entity): Boolean {
@@ -168,7 +168,7 @@ class ManagedCleanupIntegrationTest {
         assertHelpersClosedOnce()
     }
 
-    @Test fun exportsRouteThroughHelpersAndPreserveManualFallbacks() {
+    @Test fun exportsRouteThroughHelpersAndPreserveManualFallbacks() = runBlocking<Unit> {
         val server = Server.Server()
         val entity = World.Entity()
         val sender = Command.CommandSender()
@@ -177,7 +177,8 @@ class ManagedCleanupIntegrationTest {
             Command.ConsumedArgs()).getOrThrow())
         assertSame(plugin.suggestions, PluginRootFunctionsExportsImpl.handleCommandSuggestion(2u,
             sender, server, Command.SuggestionRequest()))
-        assertSame(event, PluginRootFunctionsExportsImpl.handleEvent(3u, server, event))
+        PluginRootFunctionsExportsImpl.handleEvent(3u, server, event)
+        assertEquals(1, event.closes)
         PluginRootFunctionsExportsImpl.handleTask(4u, server)
         assertTrue(PluginRootFunctionsExportsImpl.handleAiGoalCanStart(5u, server, entity))
         assertFalse(PluginRootFunctionsExportsImpl.handleAiGoalShouldContinue(5u, server, entity))

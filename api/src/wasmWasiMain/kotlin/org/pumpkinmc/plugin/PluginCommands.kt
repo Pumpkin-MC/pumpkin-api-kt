@@ -9,8 +9,7 @@ import org.pumpkinmc.api.runtime.ComponentException
 /**
  * Executes a command and returns its success count or a [commandFailure].
  *
- * Callbacks are `suspend` lambdas so they carry over to the async v0.2 ABI. Under v0.1 they
- * must finish without suspending; one that does is logged as a failure.
+ * Executors may suspend while waiting for a reply from another plugin.
  *
  * Managed callbacks close the sender, server and consumed arguments on return.
  * Do not keep those handles for later use.
@@ -22,7 +21,7 @@ typealias CommandExecutor = suspend (Command.CommandSender, Server.Server, Comma
  * Managed callbacks close the sender and server on return. Resources in returned
  * suggestions, such as tooltips, transfer to Pumpkin.
  */
-typealias CommandSuggester = suspend (Command.CommandSender, Server.Server, Command.SuggestionRequest) -> Command.CommandSuggestions
+typealias CommandSuggester = (Command.CommandSender, Server.Server, Command.SuggestionRequest) -> Command.CommandSuggestions
 
 /**
  * Builds command trees and connects their execution and suggestion callbacks.
@@ -67,25 +66,25 @@ class PluginCommands internal constructor(
         permission: String,
         configure: CommandDefinition.() -> Unit,
     ) {
-        check(!closed) { "Cannot register commands after plugin unload." }
+        check(!closed) { "Cannot register commands after the plugin has unloaded" }
         require(names.isNotEmpty() && names.all { it.isNotBlank() && it.none(Char::isWhitespace) }) {
-            "Command names must be nonempty and contain no whitespace."
+            "Command names cannot be empty or contain whitespace"
         }
         val definition = CommandDefinition().apply(configure)
-        // User configuration can reenter lifecycle code before any host resources are created.
-        check(!closed) { "Cannot register commands after plugin unload." }
+        // The configuration callback may unload the plugin before we build the command.
+        check(!closed) { "Cannot register commands after the plugin has unloaded" }
         val executionIds = mutableListOf<UInt>()
         val suggestionIds = mutableListOf<UInt>()
         try {
             host.command(names.toList(), description).use { command ->
-                check(!closed) { "Plugin unloaded while constructing a command." }
+                check(!closed) { "The plugin unloaded while the command was being built" }
                 definition.executor?.let { executor ->
                     host.execute(command, executors.add(executor).also(executionIds::add))
                 }
                 definition.children.forEach { child ->
                     buildNode(child, executionIds, suggestionIds).use { host.then(command, it) }
                 }
-                check(!closed) { "Plugin unloaded while constructing a command." }
+                check(!closed) { "The plugin unloaded while the command was being built" }
                 host.register(context, command, permission)
             }
         } catch (failure: Throwable) {
@@ -100,21 +99,21 @@ class PluginCommands internal constructor(
         executionIds: MutableList<UInt>,
         suggestionIds: MutableList<UInt>,
     ): Command.CommandNode {
-        check(!closed) { "Plugin unloaded while constructing a command." }
+        check(!closed) { "The plugin unloaded while the command was being built" }
         val node = host.node(definition.name, definition.argumentType)
         try {
-            check(!closed) { "Plugin unloaded while constructing a command." }
+            check(!closed) { "The plugin unloaded while the command was being built" }
             definition.executor?.let { executor ->
                 host.execute(node, executors.add(executor).also(executionIds::add))
             }
-            check(!closed) { "Plugin unloaded while constructing a command." }
+            check(!closed) { "The plugin unloaded while the command was being built" }
             definition.suggester?.let { suggester ->
                 host.suggest(node, suggesters.add(suggester).also(suggestionIds::add))
             }
             definition.children.forEach { child ->
                 buildNode(child, executionIds, suggestionIds).use { host.then(node, it) }
             }
-            check(!closed) { "Plugin unloaded while constructing a command." }
+            check(!closed) { "The plugin unloaded while the command was being built" }
             return node
         } catch (failure: Throwable) {
             try { node.close() } catch (cleanup: Throwable) {
@@ -124,7 +123,7 @@ class PluginCommands internal constructor(
         }
     }
 
-    internal fun dispatchExecution(
+    internal suspend fun dispatchExecution(
         id: UInt,
         sender: Command.CommandSender,
         server: Server.Server,
@@ -139,15 +138,15 @@ class PluginCommands internal constructor(
                     if (executor == null) {
                         commandFailure(Command.CommandError.InvalidRequirement)
                     } else {
-                        val result = try { runCallback { executor(sender, server, args) } } catch (failure: Throwable) {
+                        val result = try { executor(sender, server, args) } catch (failure: Throwable) {
                             Result.failure(failure)
                         }
                         val failure = result.exceptionOrNull()
-                        // Generated exports require ComponentException containing the WIT error variant.
+                        // The generated export expects the WIT error inside a ComponentException.
                         if (failure == null || failure is ComponentException && failure.value is Command.CommandError) {
                             result
                         } else {
-                            commandFailure(Command.CommandError.CommandFailed(Text.TextComponent.text("Command execution failed.")))
+                            commandFailure(Command.CommandError.CommandFailed(Text.TextComponent.text("The command failed")))
                         }
                     }
                 }
@@ -165,7 +164,7 @@ class PluginCommands internal constructor(
         if (!suggesters.wasAllocated(id)) return manual(sender, server, request)
         return sender.use {
             server.use {
-                suggesters[id]?.let { runCallback { it(sender, server, request) } } ?: commandSuggestions(request, emptyList())
+                suggesters[id]?.let { it(sender, server, request) } ?: commandSuggestions(request, emptyList())
             }
         }
     }
@@ -183,10 +182,10 @@ class PluginCommands internal constructor(
 }
 
 /**
- * Use this configuration to define a command or one of its branches.
+ * Defines a command or one of its branches.
  *
  * Attach an executor with [executes], then nest [literal] and [argument] calls to
- * build the command's shape. There is no need to create WIT command nodes yourself.
+ * build subcommands. The helper creates the WIT command nodes for you.
  */
 open class CommandDefinition internal constructor() {
     internal var executor: CommandExecutor? = null
@@ -231,13 +230,13 @@ open class CommandDefinition internal constructor() {
     }
 
     private fun add(name: String, type: Command.ArgumentType?, configure: CommandNodeDefinition.() -> Unit) {
-        require(name.isNotBlank() && name.none(Char::isWhitespace)) { "Node names must be nonempty and contain no whitespace." }
+        require(name.isNotBlank() && name.none(Char::isWhitespace)) { "Command node names cannot be empty or contain whitespace" }
         children += CommandNodeDefinition(name, type).apply(configure)
     }
 }
 
 /**
- * This node represents a literal or argument configured through [CommandDefinition].
+ * Represents a literal or argument added through [CommandDefinition].
  *
  * Argument nodes can provide completions with [suggests]. Execution and child
  * branches use the inherited configuration methods.
@@ -286,7 +285,7 @@ fun commandSuggestions(
     request: Command.SuggestionRequest,
     values: List<Command.CommandSuggestion>,
 ): Command.CommandSuggestions {
-    require(request.start <= request.cursor) { "Suggestion start must not exceed the cursor." }
+    require(request.start <= request.cursor) { "The suggestion start cannot be after the cursor" }
     return Command.CommandSuggestions(request.start, request.cursor - request.start, values)
 }
 

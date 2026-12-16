@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "org.pumpkinmc"
-version = providers.gradleProperty("pumpkinApiVersion").getOrElse("0.1.2")
+version = providers.gradleProperty("pumpkinApiVersion").getOrElse("0.2.1")
 
 base {
     archivesName.set("pumpkin-api-kt-gradle-plugin")

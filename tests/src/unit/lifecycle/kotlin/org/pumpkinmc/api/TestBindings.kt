@@ -41,8 +41,32 @@ object Command {
         class CommandFailed(val value: Text.TextComponent) : CommandError
     }
 }
-object Event { class Event }
+object Event {
+    class Event : AutoCloseable {
+        var closes = 0
+        override fun close() { closes++ }
+    }
+}
+object Gametest {
+    class VoidCallbackId(val id: UInt)
+    class TestCallbackId(val id: UInt)
+    class AsyncTestCallbackId(val id: UInt)
+    class BlockPredicateCallbackId(val id: UInt)
+    class EntityPredicateCallbackId(val id: UInt)
+    class Test : AutoCloseable {
+        var closes = 0
+        override fun close() { closes++ }
+    }
+}
+interface GametestCallbacks {
+    fun invokeVoid(callback: Gametest.VoidCallbackId)
+    fun invokeTest(callback: Gametest.TestCallbackId, test: Gametest.Test)
+    fun invokeAsyncTest(callback: Gametest.AsyncTestCallbackId, test: Gametest.Test)
+    fun invokeBlockPredicate(callback: Gametest.BlockPredicateCallbackId, permutation: World.BlockState): Boolean
+    fun invokeEntityPredicate(callback: Gametest.EntityPredicateCallbackId, entity: World.Entity): Boolean
+}
 object World {
+    class BlockState
     class Entity : AutoCloseable {
         var closes = 0
         override fun close() { closes++ }
@@ -69,11 +93,11 @@ interface PluginRootFunctions {
         fun initPlugin()
         fun onLoad(context: Context.Context): Result<Unit>
         fun onUnload(context: Context.Context): Result<Unit>
-        fun handleCommand(commandId: UInt, sender: Command.CommandSender, server: Server.Server, args: Command.ConsumedArgs): Result<Int>
+        suspend fun handleCommand(commandId: UInt, sender: Command.CommandSender, server: Server.Server, args: Command.ConsumedArgs): Result<Int>
         fun handleCommandSuggestion(handlerId: UInt, sender: Command.CommandSender, server: Server.Server, request: Command.SuggestionRequest): Command.CommandSuggestions
-        fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event): Event.Event
+        fun handleEvent(eventId: UInt, server: Server.Server, event: Event.Event)
         fun handleTask(handlerId: UInt, server: Server.Server)
-        fun handleIpcMessage(sender: String, message: List<UByte>): Result<List<UByte>>
+        suspend fun handleIpcMessage(sender: String, message: List<UByte>): Result<List<UByte>>
         fun handleAiGoalCanStart(goalId: UInt, server: Server.Server, entity: World.Entity): Boolean
         fun handleAiGoalShouldContinue(goalId: UInt, server: Server.Server, entity: World.Entity): Boolean
         fun handleAiGoalStart(goalId: UInt, server: Server.Server, entity: World.Entity)

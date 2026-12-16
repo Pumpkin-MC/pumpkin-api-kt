@@ -35,7 +35,7 @@ private val toolVersions: Properties by lazy {
 abstract class PumpkinExtension @Inject constructor(objects: ObjectFactory) {
     val apiGroup: Property<String> = objects.property(String::class.java).convention("org.pumpkinmc")
     val apiArtifact: Property<String> = objects.property(String::class.java).convention("pumpkin-api-kt")
-    val apiVersion: Property<String> = objects.property(String::class.java).convention(toolVersions.getProperty("pumpkinApiVersion", "0.1.2"))
+    val apiVersion: Property<String> = objects.property(String::class.java).convention(toolVersions.getProperty("pumpkinApiVersion", "0.2.1"))
     val wasmToolsVersion: Property<String> = objects.property(String::class.java).convention(toolVersions.getProperty("wasmToolsVersion"))
     val binaryenVersion: Property<String> = objects.property(String::class.java).convention(toolVersions.getProperty("binaryenVersion"))
     val pluginClass: Property<String> = objects.property(String::class.java)
@@ -121,7 +121,7 @@ class PumpkinPlugin : Plugin<Project> {
         }
 
         val unpackedApiDirectory = unpackApiSources.map { it.destinationDir }
-        val witDirectory = unpackedApiDirectory.map { it.resolve("wit/v0.1") }
+        val witDirectory = unpackedApiDirectory.map { it.resolve("wit/v0.2") }
         val reactorAdapter = unpackedApiDirectory.map { it.resolve("wasi/wasi_snapshot_preview1.reactor.wasm") }
         val executableSuffix = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) ".exe" else ""
         val wasmToolsDirectory = project.layout.buildDirectory.dir(

@@ -9,11 +9,14 @@ class EventListenerTest {
     private val context = Context.Context()
     private val server = Server.Server()
     private val incoming = Event.Event(1)
-    private val updated = Event.Event(2)
-    private val type = Event.EventType.PLAYER_JOIN_EVENT
+    private var calls = 0
+    private val type = Event.EventType.PLAYER_JOIN
 
-    private fun dispatch(events: PluginEvents, id: UInt): Event.Event =
+    private fun dispatch(events: PluginEvents, id: UInt): Int {
+        val before = calls
         events.dispatch(id, server, incoming) { _, _, _ -> error("Unexpected manual dispatch") }
+        return calls - before
+    }
 
     @Test fun registrationCanDispatchSynchronouslyAndForwardsOptions() {
         lateinit var events: PluginEvents
@@ -22,27 +25,27 @@ class EventListenerTest {
             assertEquals(type, actualType)
             assertEquals(Event.EventPriority.HIGH, priority)
             assertTrue(blocking)
-            assertSame(updated, dispatch(events, id))
+            assertEquals(1, dispatch(events, id))
         }
         events.listen(context, type, Event.EventPriority.HIGH, true) { actualServer, event ->
             assertSame(server, actualServer)
             assertSame(incoming, event)
-            updated
+            calls++
         }
     }
 
     @Test fun closingRetiresIdsAndDoesNotFallBackToManualCallbacks() {
         val ids = mutableListOf<UInt>()
         val events = PluginEvents(HandlerRegistry()) { _, id, _, _, _ -> ids.add(id) }
-        val listener = events.listen(context, type) { _, _ -> updated }
-        assertSame(updated, dispatch(events, ids[0]))
+        val listener = events.listen(context, type) { _, _ -> calls++ }
+        assertEquals(1, dispatch(events, ids[0]))
         listener.close()
         listener.close()
-        assertSame(incoming, dispatch(events, ids[0]))
-        events.listen(context, type) { _, _ -> updated }
+        assertEquals(0, dispatch(events, ids[0]))
+        events.listen(context, type) { _, _ -> calls++ }
         assertNotEquals(ids[0], ids[1])
-        assertSame(incoming, dispatch(events, ids[0]))
-        assertSame(updated, dispatch(events, ids[1]))
+        assertEquals(0, dispatch(events, ids[0]))
+        assertEquals(1, dispatch(events, ids[1]))
     }
 
     @Test fun registrationFailureRetiresTheCallback() {
@@ -53,9 +56,9 @@ class EventListenerTest {
             throw failure
         }
         assertSame(failure, assertFailsWith<IllegalStateException> {
-            events.listen(context, type) { _, _ -> updated }
+            events.listen(context, type) { _, _ -> calls++ }
         })
-        assertSame(incoming, dispatch(events, id))
+        assertEquals(0, dispatch(events, id))
     }
 
     @Test fun unloadDuringRegistrationCannotResurrectCallbacks() {
@@ -65,25 +68,26 @@ class EventListenerTest {
             id = registeredId
             events.close()
         }
-        val listener = events.listen(context, type) { _, _ -> updated }
+        val listener = events.listen(context, type) { _, _ -> calls++ }
         listener.close()
-        assertSame(incoming, dispatch(events, id))
-        assertFailsWith<IllegalStateException> { events.listen(context, type) { _, event -> event } }
+        assertEquals(0, dispatch(events, id))
+        assertFailsWith<IllegalStateException> { events.listen(context, type) { _, _ -> } }
     }
 
     @Test fun closingAllListenersIsIdempotentAndPreservesManualDispatch() {
         var id = 0u
         val events = PluginEvents(HandlerRegistry()) { _, registeredId, _, _, _ -> id = registeredId }
-        events.listen(context, type) { _, _ -> updated }
+        events.listen(context, type) { _, _ -> calls++ }
         events.close()
         events.close()
-        assertSame(incoming, dispatch(events, id))
-        assertSame(updated, events.dispatch(7u, server, incoming) { manualId, actualServer, event ->
+        assertEquals(0, dispatch(events, id))
+        events.dispatch(7u, server, incoming) { manualId, actualServer, event ->
             assertEquals(7u, manualId)
             assertSame(server, actualServer)
             assertSame(incoming, event)
-            updated
-        })
+            calls++
+        }
+        assertEquals(1, calls)
     }
 
     @Test fun listenerMayCloseItselfDuringDispatch() {
@@ -92,16 +96,15 @@ class EventListenerTest {
         lateinit var listener: EventListener
         listener = events.listen(context, type) { _, _ ->
             listener.close()
-            assertSame(incoming, dispatch(events, id))
-            updated
+            assertEquals(0, dispatch(events, id))
+            calls++
         }
-        assertSame(updated, dispatch(events, id))
-        assertSame(incoming, dispatch(events, id))
+        assertEquals(1, dispatch(events, id))
+        assertEquals(0, dispatch(events, id))
     }
 
     @Test fun thrownCallbackDoesNotRemovePersistentListener() {
         var id = 0u
-        var calls = 0
         val failure = IllegalStateException("Callback failed")
         val events = PluginEvents(HandlerRegistry()) { _, registeredId, _, priority, blocking ->
             id = registeredId
@@ -118,17 +121,17 @@ class EventListenerTest {
         assertEquals(2, calls)
         assertEquals(2, server.closes)
         listener.close()
-        assertSame(incoming, dispatch(events, id))
+        assertEquals(0, dispatch(events, id))
         assertEquals(3, server.closes)
     }
 
     @Test fun managedDispatchClosesServerAndManualDispatchRetainsOwnership() {
         var id = 0u
         val events = PluginEvents(HandlerRegistry()) { _, registeredId, _, _, _ -> id = registeredId }
-        events.listen(context, type) { _, event -> event }
+        events.listen(context, type) { _, _ -> }
         dispatch(events, id)
         assertEquals(1, server.closes)
-        events.dispatch(3u, server, incoming) { _, _, event -> event }
+        events.dispatch(3u, server, incoming) { _, _, _ -> }
         assertEquals(1, server.closes)
     }
 }
