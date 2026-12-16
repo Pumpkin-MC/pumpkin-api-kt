@@ -17,7 +17,7 @@ kotlin {
     wasmWasi {
         // Keep the compiler output name aligned with the consumer component task.
         (this as org.jetbrains.kotlin.gradle.targets.js.dsl.KotlinJsTargetDsl).outputModuleName.set(project.name)
-        nodejs()
+        wasmtime()
         binaries.executable()
     }
 }
@@ -26,6 +26,3 @@ pumpkin {
     apiVersion.set(providers.gradleProperty("pumpkinApiVersion").getOrElse("0.2.1"))
     pluginClass.set("integration.IpcPeerPlugin")
 }
-
-// The fixture is exercised by the root Wasm host suite, not Kotlin's Node runner.
-tasks.named("check") { setDependsOn(listOf("validatePluginRelease")) }

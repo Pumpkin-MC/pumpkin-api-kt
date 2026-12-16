@@ -18,7 +18,7 @@ repositories {
 kotlin {
     @OptIn(ExperimentalWasmDsl::class)
     wasmWasi {
-        nodejs()
+        wasmtime()
         binaries.executable()
     }
 }
