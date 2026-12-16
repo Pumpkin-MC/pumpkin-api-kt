@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 private val toolVersions: Properties by lazy {
     Properties().apply {
         checkNotNull(PumpkinPlugin::class.java.getResourceAsStream("tool-versions.properties")) {
-            "Packaged tool versions are missing."
+            "The Gradle plugin is missing its tool versions file"
         }.use { load(it) }
     }
 }
@@ -48,7 +48,7 @@ class PumpkinPlugin : Plugin<Project> {
             isCanBeConsumed = false
             isCanBeResolved = true
             isTransitive = false
-            description = "The generated Pumpkin Kotlin API source snapshot."
+            description = "The published Pumpkin Kotlin API sources."
         }
 
         project.afterEvaluate {
@@ -63,7 +63,7 @@ class PumpkinPlugin : Plugin<Project> {
         apiSources: Configuration,
     ) {
         require(project.plugins.hasPlugin("org.jetbrains.kotlin.multiplatform")) {
-            "org.pumpkinmc.plugin requires org.jetbrains.kotlin.multiplatform."
+            "Apply org.jetbrains.kotlin.multiplatform before org.pumpkinmc.plugin."
         }
 
         // Binaryen 130 fixes Linux release stack overflows on Kotlin-generated Wasm.
@@ -78,7 +78,7 @@ class PumpkinPlugin : Plugin<Project> {
 
         val unpackApiSources = project.tasks.register<Sync>("unpackPumpkinApiSources") {
             group = "build setup"
-            description = "Unpacks the published Pumpkin API source snapshot for component compilation."
+            description = "Unpacks the published Pumpkin API sources for compilation."
             from(project.provider { project.zipTree(apiSources.singleFile) })
             exclude("**/org/pumpkinmc/plugin/PluginFactory.kt")
             into(project.layout.buildDirectory.dir("generated/pumpkin-api"))
@@ -88,15 +88,15 @@ class PumpkinPlugin : Plugin<Project> {
         val pluginFactorySource = pluginBootstrapDirectory.map { it.file("org/pumpkinmc/plugin/PluginFactory.kt") }
         val generatePluginBootstrap = project.tasks.register("generatePumpkinPluginBootstrap") {
             group = "build setup"
-            description = "Generates the bridge from Pumpkin's WIT exports to the plugin implementation."
+            description = "Generates the factory for the configured plugin class."
             inputs.property("pluginClass", extension.pluginClass)
             outputs.dir(pluginBootstrapDirectory)
 
             doLast {
                 val pluginClass = checkNotNull(extension.pluginClass.orNull) {
-                    "Set pumpkin.pluginClass to your no-argument PumpkinPlugin implementation."
+                    "Set pumpkin.pluginClass to a PumpkinPlugin class with a no-argument constructor."
                 }
-                // Own the whole directory, so a factory generated at an older path cannot linger and clash.
+                // Clear the directory so an older generated factory cannot clash with this one.
                 pluginBootstrapDirectory.get().asFile.deleteRecursively()
                 val output = pluginFactorySource.get().asFile
                 output.parentFile.mkdirs()
@@ -122,7 +122,8 @@ class PumpkinPlugin : Plugin<Project> {
 
         val unpackedApiDirectory = unpackApiSources.map { it.destinationDir }
         val witDirectory = unpackedApiDirectory.map { it.resolve("wit/v0.2") }
-        val reactorAdapter = unpackedApiDirectory.map { it.resolve("wasi/wasi_snapshot_preview1.reactor.wasm") }
+        val adapterSources = unpackedApiDirectory.map { it.resolve("wasi") }
+        val reactorAdapter = project.layout.buildDirectory.file("intermediates/pumpkin-components/release/random.wasm")
         val executableSuffix = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) ".exe" else ""
         val wasmToolsDirectory = project.layout.buildDirectory.dir(
             "tools/wasm-tools/${extension.wasmToolsVersion.get()}",
@@ -137,7 +138,7 @@ class PumpkinPlugin : Plugin<Project> {
             System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> "x86_64-windows"
             System.getProperty("os.arch") in setOf("aarch64", "arm64") -> "aarch64-linux"
             System.getProperty("os.arch") in setOf("x86_64", "amd64") -> "x86_64-linux"
-            else -> error("Unsupported wasm-tools host architecture: ${System.getProperty("os.arch")}")
+            else -> error("No prebuilt wasm-tools release is configured for this architecture: ${System.getProperty("os.arch")}")
         }
         val wasmToolsArchiveExtension = if (wasmToolsTarget.endsWith("windows")) "zip" else "tar.gz"
         val wasmToolsUrl = "https://github.com/bytecodealliance/wasm-tools/releases/download/v${extension.wasmToolsVersion.get()}/" +
@@ -168,7 +169,7 @@ class PumpkinPlugin : Plugin<Project> {
                 }
                 fun runCommand(vararg command: String) {
                     check(ProcessBuilder(*command).inheritIO().start().waitFor() == 0) {
-                        "wasm-tools archive extraction failed"
+                        "Could not extract the wasm-tools archive"
                     }
                 }
 
@@ -187,12 +188,12 @@ class PumpkinPlugin : Plugin<Project> {
                     val downloadedExecutable = installationDirectory.walkTopDown().firstOrNull {
                         it.isFile && it.name == "wasm-tools$executableSuffix"
                     }
-                    checkNotNull(downloadedExecutable) { "wasm-tools archive did not contain wasm-tools$executableSuffix" }
+                    checkNotNull(downloadedExecutable) { "The wasm-tools archive is missing wasm-tools$executableSuffix" }
                     downloadedExecutable.copyTo(installedExecutable, overwrite = true)
                 }
                 installedExecutable.setExecutable(true)
                 check(installedWasmToolsMatches(installedExecutable, extension.wasmToolsVersion.get())) {
-                    "The downloaded wasm-tools executable does not report the requested version."
+                    "The downloaded wasm-tools executable does not match the requested version"
                 }
             }
         }
@@ -225,10 +226,29 @@ class PumpkinPlugin : Plugin<Project> {
             }
         }
 
+        val buildWasiAdapter = project.tasks.register("buildWasiAdapter", org.gradle.api.tasks.Exec::class.java) {
+            group = "build"
+            description = "Adapts Kotlin runtime randomness to Pumpkin's WASI 0.3 host."
+            dependsOn(installWasmTools, unpackApiSources)
+            inputs.dir(adapterSources)
+            inputs.file(wasmTools)
+            outputs.file(reactorAdapter)
+            executable = wasmTools.get().asFile.absolutePath
+            argumentProviders.add(CommandLineArgumentProvider {
+                listOf(
+                    "component", "embed",
+                    adapterSources.get().resolve("random.wit").absolutePath,
+                    adapterSources.get().resolve("random.wat").absolutePath,
+                    "-o", reactorAdapter.get().asFile.absolutePath,
+                )
+            })
+            doFirst { reactorAdapter.get().asFile.parentFile.mkdirs() }
+        }
+
         val assemblePluginRelease = project.tasks.register("assemblePluginRelease", org.gradle.api.tasks.Exec::class.java) {
             group = "build"
             description = "Creates the release WebAssembly component that Pumpkin can load."
-            dependsOn(embedComponentWitRelease)
+            dependsOn(embedComponentWitRelease, buildWasiAdapter)
             inputs.file(embeddedReleaseComponent)
             inputs.file(reactorAdapter)
             inputs.file(wasmTools)
@@ -280,13 +300,13 @@ class PumpkinPlugin : Plugin<Project> {
 
     private fun componentNewArguments(
         embeddedReleaseComponent: org.gradle.api.provider.Provider<RegularFile>,
-        reactorAdapter: org.gradle.api.provider.Provider<java.io.File>,
+        reactorAdapter: org.gradle.api.provider.Provider<RegularFile>,
         releaseComponent: org.gradle.api.provider.Provider<RegularFile>,
     ) = CommandLineArgumentProvider {
         listOf(
             "component", "new",
             embeddedReleaseComponent.get().asFile.absolutePath,
-            "--adapt", "wasi_snapshot_preview1=${reactorAdapter.get().absolutePath}",
+            "--adapt", "wasi_snapshot_preview1=${reactorAdapter.get().asFile.absolutePath}",
             "-o", releaseComponent.get().asFile.absolutePath,
         )
     }

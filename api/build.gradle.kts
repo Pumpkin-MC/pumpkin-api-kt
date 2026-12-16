@@ -200,7 +200,7 @@ tasks.withType<Jar>().matching { it.name == "wasmWasiSourcesJar" }.configureEach
     from(rootProject.layout.projectDirectory.dir("wit/v0.2")) {
         into("wit/v0.2")
     }
-    from(rootProject.layout.projectDirectory.file("wasi_snapshot_preview1.reactor.wasm")) {
+    from(layout.projectDirectory.dir("src/wasi")) {
         into("wasi")
     }
 }
