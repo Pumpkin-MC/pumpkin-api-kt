@@ -1,8 +1,8 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
-    kotlin("multiplatform") version "2.4.0"
-    id("org.pumpkinmc.plugin") version "0.1.2"
+    kotlin("multiplatform") version "2.5.0"
+    id("org.pumpkinmc.plugin") version "0.2.1"
 }
 
 repositories {
@@ -18,12 +18,12 @@ repositories {
 kotlin {
     @OptIn(ExperimentalWasmDsl::class)
     wasmWasi {
-        nodejs()
+        wasmtime()
         binaries.executable()
     }
 }
 
 pumpkin {
-    apiVersion.set("0.1.2")
+    apiVersion.set("0.2.1")
     pluginClass.set("example.ExamplePlugin")
 }

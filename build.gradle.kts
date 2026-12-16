@@ -2,7 +2,9 @@ import com.vanniktech.maven.publish.MavenPublishBaseExtension
 
 plugins {
     base
+    alias(libs.plugins.kotlinJvm) apply false
     alias(libs.plugins.kotlinMultiplatform) apply false
+    alias(libs.plugins.kotlinSamWithReceiver) apply false
     alias(libs.plugins.mavenPublish) apply false
 }
 

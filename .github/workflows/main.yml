@@ -29,7 +29,7 @@ jobs:
         with:
           submodules: true
 
-      - name: Set temporary build paths
+      - name: Set up a temporary Maven repository
         run: |
           echo "PUMPKIN_CI_REPOSITORY=$RUNNER_TEMP/pumpkin-maven" >> "$GITHUB_ENV"
 
@@ -37,10 +37,11 @@ jobs:
         id: tools
         run: |
           while IFS='=' read -r name version; do
+            [[ -z "$name" || "$name" == \#* ]] && continue
             echo "$name=$version" >> "$GITHUB_OUTPUT"
           done < gradle/tool-versions.properties
 
-      - name: Set up Java/Kotlin
+      - name: Set up Java
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -61,7 +62,10 @@ jobs:
       - name: Cache consumer tools
         uses: actions/cache@v6
         with:
-          path: example/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
+          path: |
+            example/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
+            tests/component/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
+            tests/component-peer/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
           key: ${{ runner.os }}-${{ runner.arch }}-wasm-tools-${{ steps.tools.outputs.wasmToolsVersion }}
 
       - name: Clear old cached build artifacts
@@ -71,15 +75,41 @@ jobs:
           rm -f api/build/libs/*
           rm -f gradle-plugin/build/libs/*
 
-      - name: Build and publish development packages
+      - name: Build the SDK and publish it to the temporary repository
         run: |
           ./gradlew :api:build :gradle-plugin:build :api:publishToMavenLocal :gradle-plugin:publishToMavenLocal \
             -Dmaven.repo.local="$PUMPKIN_CI_REPOSITORY" --build-cache --no-daemon
 
-      - name: Build and validate example component
+      - name: Download and verify the latest Pumpkin release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          gh release download --repo Pumpkin-MC/Pumpkin \
+            --pattern pumpkin-X64-Linux --pattern checksums.sha256
+          grep '  pumpkin-X64-Linux$' checksums.sha256 | sha256sum --check -
+          chmod +x pumpkin-X64-Linux
+
+      - name: Run unit tests and load both test plugins in Pumpkin
+        env:
+          PUMPKIN_SERVER_EXECUTABLE: ${{ runner.temp }}/pumpkin-X64-Linux
+        run: ./gradlew -p tests verifyAll --build-cache --no-daemon
+
+      - name: Upload test reports and server logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kotlin-test-reports
+          path: |
+            tests/build/reports/
+            tests/build/test-results/
+            tests/build/wasm-integration/**/server.log
+          if-no-files-found: ignore
+
+      - name: Build and validate the example plugin
         run: ./example/gradlew -p example build --build-cache --no-daemon
 
-      - name: Set GITHUB_RELEASE_TAG & ARTIFACT_ID
+      - name: Choose the release tag and artifact names
         run: |
           set -eux
           if [[ '${{ github.ref }}' = refs/tags/v* ]]; then
@@ -94,7 +124,7 @@ jobs:
           echo "GITHUB_RELEASE_TAG=$tag" >> $GITHUB_ENV
           echo "ARTIFACT_ID=$artifactID" >> $GITHUB_ENV
 
-      - name: Copy & rename artifacts
+      - name: Prepare the SDK artifacts
         run: |
           set -eux
 
@@ -105,7 +135,7 @@ jobs:
           cp gradle-plugin/build/libs/pumpkin-api-kt-gradle-plugin-*[0-9].jar artifacts/pumpkin-api-kt-gradle-plugin-${ARTIFACT_ID}.jar
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kotlin-dist
           path: artifacts/*

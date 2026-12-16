@@ -1,0 +1,9 @@
+package wasi:random@0.3.0;
+
+interface random {
+    get-random-u64: func() -> u64;
+}
+
+world reactor {
+    import random;
+}

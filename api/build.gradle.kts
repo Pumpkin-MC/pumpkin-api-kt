@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "org.pumpkinmc"
-version = providers.gradleProperty("pumpkinApiVersion").getOrElse("0.1.2")
+version = providers.gradleProperty("pumpkinApiVersion").getOrElse("0.2.1")
 
 base {
     archivesName.set("pumpkin-api-kt")
@@ -22,7 +22,7 @@ repositories {
 kotlin {
     @OptIn(ExperimentalWasmDsl::class)
     wasmWasi {
-        nodejs()
+        wasmtime()
     }
 }
 
@@ -39,10 +39,11 @@ val cargoHome = providers.environmentVariable("CARGO_HOME")
 val executableSuffix = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) ".exe" else ""
 val cargoExecutable = cargoHome.map { "$it/bin/cargo$executableSuffix" }
 
-val witDirectory = rootProject.layout.projectDirectory.dir("wit/v0.1")
+val witDirectory = rootProject.layout.projectDirectory.dir("wit/v0.2")
 val toolVersions = Properties().apply {
     load(providers.fileContents(rootProject.layout.projectDirectory.file("gradle/tool-versions.properties")).asText.get().reader())
 }
+val witBindgenRepository = toolVersions.getProperty("witBindgenRepository")
 val witBindgenRevision = toolVersions.getProperty("witBindgenRevision")
 val witBindgenDirectory = layout.projectDirectory.dir("tools/wit-bindgen/$witBindgenRevision")
 val witBindgen = witBindgenDirectory.file("bin/wit-bindgen$executableSuffix")
@@ -52,13 +53,14 @@ val installWitBindgen by tasks.registering(Exec::class) {
     group = "build setup"
     description = "Installs Pumpkin's pinned Kotlin binding generator."
 
+    inputs.property("repository", witBindgenRepository)
     inputs.property("revision", witBindgenRevision)
     outputs.dir(witBindgenDirectory)
 
     onlyIf("the pinned binding generator is not already installed") {
         val manifest = witBindgenDirectory.file(".crates.toml").asFile
         val matchesRevision = manifest.isFile &&
-            manifest.readText().contains("git+https://github.com/Kotlin/wit-bindgen?rev=$witBindgenRevision#$witBindgenRevision)")
+            manifest.readText().contains("git+$witBindgenRepository?rev=$witBindgenRevision#$witBindgenRevision)")
         val usable = matchesRevision && witBindgen.asFile.isFile && runCatching {
             val process = ProcessBuilder(witBindgen.asFile.absolutePath, "--version")
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
@@ -76,12 +78,31 @@ val installWitBindgen by tasks.registering(Exec::class) {
         "install",
         "wit-bindgen-cli",
         "--force",
-        "--git", "https://github.com/Kotlin/wit-bindgen",
+        "--git", witBindgenRepository,
         "--rev", witBindgenRevision,
         "--locked",
         "--root", witBindgenDirectory.asFile.absolutePath,
     )
 }
+
+// A peer can call back into a waiting command or IPC handler. These two exports and
+// send-ipc-message must yield to the host so the nested call can make progress.
+val syncBindings = listOf(
+    "import:pumpkin:plugin/context@0.2.1#[method]context.register-command",
+    "import:pumpkin:plugin/inventory@0.2.1#[method]inventory.set-item",
+    "export:on-load",
+    "export:on-unload",
+    "export:handle-event",
+    "export:handle-command-suggestion",
+    "export:handle-task",
+    "export:handle-ai-goal-can-start",
+    "export:handle-ai-goal-should-continue",
+    "export:handle-ai-goal-start",
+    "export:handle-ai-goal-tick",
+    "export:handle-ai-goal-stop",
+    "export:handle-generate-phase",
+    "export:pumpkin:plugin/gametest-callbacks@0.2.1#invoke-async-test",
+).joinToString(",")
 
 val generateWitBindings by tasks.registering(Exec::class) {
     group = "build"
@@ -90,8 +111,9 @@ val generateWitBindings by tasks.registering(Exec::class) {
     dependsOn(installWitBindgen)
     inputs.dir(witDirectory)
     inputs.file(witBindgen)
-    inputs.property("kotlinPackage", "pumpkin")
-    inputs.property("kotlinImports", "plugin.*")
+    inputs.property("sync", syncBindings)
+    inputs.property("kotlinPackage", "org.pumpkinmc.api")
+    inputs.property("kotlinImports", "org.pumpkinmc.plugin.*")
     outputs.dir(generatedBindings)
 
     doFirst {
@@ -107,24 +129,78 @@ val generateWitBindings by tasks.registering(Exec::class) {
     commandLine(
         witBindgen.asFile.absolutePath,
         "kotlin",
-        "--kotlin-imports", "plugin.*",
-        "--kotlin-package-name", "pumpkin",
+        "--sync", syncBindings,
+        "--kotlin-imports", "org.pumpkinmc.plugin.*",
+        "--kotlin-package-name", "org.pumpkinmc.api",
         witDirectory.asFile.absolutePath,
         "--out-dir", generatedBindings.get().asFile.absolutePath,
     )
 }
 
-kotlin {
-    sourceSets.named("wasmWasiMain") {
-        kotlin.srcDir(generateWitBindings)
+val generatedTypedEvents = layout.buildDirectory.dir("generated/typed-events/wasmWasiMain/kotlin")
+
+val generateTypedEvents by tasks.registering {
+    group = "build"
+    description = "Pairs each event type with its getter and setter in the WIT event resource."
+
+    val eventWit = witDirectory.file("event.wit")
+    inputs.file(eventWit)
+    outputs.dir(generatedTypedEvents)
+
+    doLast {
+        val source = eventWit.asFile.readText()
+        fun body(declaration: String): String =
+            Regex("""$declaration \{(.*?)\n\s*\}""", RegexOption.DOT_MATCHES_ALL)
+                .find(source)?.groupValues?.get(1)
+                ?: error("event.wit has no `$declaration` declaration.")
+        fun pascal(kebab: String) = kebab.split('-').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }
+
+        val resource = body("resource event")
+        val types = Regex("""^\s*([a-z0-9-]+),?\s*$""", RegexOption.MULTILINE)
+            .findAll(body("enum event-type")).map { it.groupValues[1] }.toList()
+        check(types.isNotEmpty()) { "No event types found in event.wit." }
+        for (type in types) {
+            check("get-$type: func() -> result<$type-event>;" in resource &&
+                "set-$type: func(data: $type-event) -> result;" in resource) {
+                "Missing or incompatible event accessors for $type in event.wit."
+            }
+        }
+
+        val output = generatedTypedEvents.get().asFile.resolve("org/pumpkinmc/plugin/Events.kt")
+        output.parentFile.mkdirs()
+        output.writeText(buildString {
+            appendLine("// Generated from event.wit by generateTypedEvents. DO NOT EDIT!")
+            appendLine("package org.pumpkinmc.plugin")
+            appendLine()
+            appendLine("import org.pumpkinmc.api.Event")
+            appendLine()
+            appendLine("/** Provides typed events for [PluginEvents.listen] and [PluginEvents.observe]. */")
+            appendLine("object Events {")
+            for (case in types) {
+                val name = pascal(case)
+                appendLine("    val ${name}Event: EventKind<Event.${name}Event> = EventKind(")
+                appendLine("        Event.EventType.${case.replace('-', '_').uppercase()},")
+                appendLine("        Event.Event::get$name,")
+                appendLine("        Event.Event::set$name,")
+                appendLine("    )")
+            }
+            appendLine("}")
+        })
     }
 }
 
-tasks.named<Jar>("wasmWasiSourcesJar") {
-    from(rootProject.layout.projectDirectory.dir("wit/v0.1")) {
-        into("wit/v0.1")
+kotlin {
+    sourceSets.named("wasmWasiMain") {
+        kotlin.srcDir(generateWitBindings)
+        kotlin.srcDir(generateTypedEvents)
     }
-    from(rootProject.layout.projectDirectory.file("wasi_snapshot_preview1.reactor.wasm")) {
+}
+
+tasks.withType<Jar>().matching { it.name == "wasmWasiSourcesJar" }.configureEach {
+    from(rootProject.layout.projectDirectory.dir("wit/v0.2")) {
+        into("wit/v0.2")
+    }
+    from(layout.projectDirectory.dir("src/wasi")) {
         into("wasi")
     }
 }
