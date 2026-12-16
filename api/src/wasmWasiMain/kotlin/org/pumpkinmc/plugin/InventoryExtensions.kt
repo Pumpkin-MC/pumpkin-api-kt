@@ -38,8 +38,8 @@ operator fun Inventory.Inventory.set(slot: Int, item: ItemStack.ItemStack?) {
 /**
  * Reads an item for [action] and closes its handle when the action finishes.
  *
- * The action receives `null` for an empty slot. Return your computed value, not
- * the item handle: that handle is only available within the action.
+ * The action receives `null` for an empty slot. Return the value you need from the item.
+ * Do not return the item handle because it closes when the action finishes.
  *
  * @param slot zero-based inventory slot
  * @param action operation on the item, if present
@@ -52,16 +52,15 @@ fun <R> Inventory.Inventory.withItem(slot: Int, action: (ItemStack.ItemStack?) -
 /**
  * Visits occupied slots in order and closes each item handle after [action].
  *
- * Only the current item's handle is acquired. If the action throws, iteration
- * stops without leaving handles for later slots open. Keep values you read from
- * an item, rather than keeping its handle.
+ * Each item handle closes before the next slot is read. If the action throws,
+ * iteration stops. Do not keep the item handles after the action returns.
  *
  * @param action operation receiving the slot index and its item
  * @throws IllegalStateException if the inventory size cannot fit in an [Int]
  */
 fun Inventory.Inventory.forEachItem(action: (slot: Int, item: ItemStack.ItemStack) -> Unit) {
     val size = getSize()
-    check(size <= Int.MAX_VALUE.toUInt()) { "Inventory size exceeds Kotlin slot index range." }
+    check(size <= Int.MAX_VALUE.toUInt()) { "The inventory is too large to index with an Int" }
     for (slot in 0 until size.toInt()) {
         withItem(slot) { item -> if (item != null) action(slot, item) }
     }
@@ -96,8 +95,8 @@ fun Inventory.Inventory.updateItem(slot: Int, update: (ItemStack.ItemStack?) -> 
 /**
  * Opens this player's inventory for [action] and closes the acquired handle.
  *
- * The player handle remains yours. Do not return or retain the inventory handle.
- * Return the value you computed from it.
+ * The player handle stays open. Return the value you need from the inventory,
+ * without keeping its handle.
  *
  * @param action operation on the player's inventory
  * @return the value returned by [action]
@@ -108,8 +107,8 @@ fun <R> Player.Player.withInventory(action: (Inventory.PlayerInventory) -> R): R
 /**
  * Opens the player's main inventory for [action], including hotbar and storage.
  *
- * The acquired inventory handle closes on return. The player-inventory handle
- * remains yours. Do not keep the temporary main-inventory handle.
+ * The main-inventory handle closes when [action] finishes. The player-inventory
+ * handle stays open. Do not keep the main-inventory handle after the action returns.
  *
  * @param action operation on the 36 main inventory slots
  * @return the value returned by [action]
@@ -118,17 +117,17 @@ fun <R> Inventory.PlayerInventory.withMainInventory(action: (Inventory.Inventory
     asInventory().use(action)
 
 /**
- * This property selects a hotbar slot from `0` through `8`.
+ * Selects a hotbar slot from `0` through `8`.
  *
  * @throws IllegalArgumentException if a value outside that range is assigned
  */
 var Inventory.PlayerInventory.selectedHotbarSlot: Int
     get() = getSelectedSlot().toInt()
     set(value) {
-        require(value in 0..8) { "Hotbar slot must be between 0 and 8." }
+        require(value in 0..8) { "Hotbar slot must be between 0 and 8, got $value" }
         setSelectedSlot(value.toUByte())
     }
 
 private fun Inventory.Inventory.checkSlot(slot: Int) {
-    require(slot >= 0 && slot.toUInt() < getSize()) { "Inventory slot is out of bounds: $slot." }
+    require(slot >= 0 && slot.toUInt() < getSize()) { "Inventory slot $slot is out of bounds" }
 }

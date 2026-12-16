@@ -26,7 +26,7 @@ class PluginLifecycleBridgeTest {
     }
 
     @BeforeEach fun resetFactory() {
-        // Each component has a singleton. Reset only this JVM test copy between cases.
+        // Reset the plugin instance between tests. This only changes the JVM test copy.
         Class.forName("org.pumpkinmc.plugin.PumpkinPluginKt").getDeclaredField("pluginInstance").apply {
             isAccessible = true
             set(null, null)

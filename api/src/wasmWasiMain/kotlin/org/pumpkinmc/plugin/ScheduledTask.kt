@@ -1,7 +1,7 @@
 package org.pumpkinmc.plugin
 
 /**
- * This handle represents a task scheduled through [PluginTasks].
+ * Represents a task scheduled through [PluginTasks].
  *
  * Keep this handle to cancel the task early. It remains safe to use after a
  * one-shot task completes or after a repeating task has already been cancelled.

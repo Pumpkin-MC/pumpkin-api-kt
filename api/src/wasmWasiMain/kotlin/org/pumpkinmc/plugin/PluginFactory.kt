@@ -1,8 +1,8 @@
 package org.pumpkinmc.plugin
 
 /**
- * The consumer Gradle plugin replaces this factory with a direct reference to the plugin implementation.
+ * The Gradle plugin replaces this factory with a call to your plugin constructor.
  */
 internal fun createPlugin(): PumpkinPlugin = error(
-    "No plugin implementation is configured. Set pumpkin.pluginClass in build.gradle.kts.",
+    "No plugin class is configured. Set pumpkin.pluginClass in build.gradle.kts.",
 )

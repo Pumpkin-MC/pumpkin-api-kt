@@ -6,15 +6,15 @@ import org.pumpkinmc.api.World
 private class Goal : AiGoal {
     val calls = mutableListOf<String>()
     var callback: () -> Unit = {}
-    override suspend fun canStart(server: Server.Server, entity: World.Entity): Boolean {
+    override fun canStart(server: Server.Server, entity: World.Entity): Boolean {
         calls += "canStart"; callback(); return true
     }
-    override suspend fun shouldContinue(server: Server.Server, entity: World.Entity): Boolean {
+    override fun shouldContinue(server: Server.Server, entity: World.Entity): Boolean {
         calls += "shouldContinue"; callback(); return true
     }
-    override suspend fun start(server: Server.Server, entity: World.Entity) { calls += "start"; callback() }
-    override suspend fun tick(server: Server.Server, entity: World.Entity) { calls += "tick"; callback() }
-    override suspend fun stop(server: Server.Server, entity: World.Entity) { calls += "stop"; callback() }
+    override fun start(server: Server.Server, entity: World.Entity) { calls += "start"; callback() }
+    override fun tick(server: Server.Server, entity: World.Entity) { calls += "tick"; callback() }
+    override fun stop(server: Server.Server, entity: World.Entity) { calls += "stop"; callback() }
 }
 
 class AiGoalTest {
@@ -124,7 +124,7 @@ class AiGoalTest {
             var calls = 0
             val goals = PluginAiGoals(attachToHost = { _, _, actualId -> id = actualId })
             goals.attach(World.Mob(), 0u, object : AiGoal {
-                override suspend fun canStart(server: Server.Server, entity: World.Entity): Boolean { calls++; return false }
+                override fun canStart(server: Server.Server, entity: World.Entity): Boolean { calls++; return false }
             })
             resources { server, entity -> check(!goals.shouldContinue(id, server, entity) { error("manual") }) }
             check(calls == 1)

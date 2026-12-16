@@ -6,8 +6,7 @@ import org.pumpkinmc.api.Server
 /**
  * Schedules callbacks in game ticks and keeps track of them for this plugin.
  *
- * Callbacks are `suspend` lambdas so they carry over to the async v0.2 ABI. Under v0.1 they
- * must finish without suspending; one that does is logged as a failure.
+ * Callbacks run synchronously and must finish before returning to Pumpkin.
  *
  * Use [afterTicks] for a one-off action and [repeatEveryTicks] for a repeating one.
  * Keep the returned [ScheduledTask] when you want to cancel it early. Pending tasks
@@ -18,7 +17,7 @@ import org.pumpkinmc.api.Server
  * registrations must use IDs below that range.
  */
 class PluginTasks internal constructor(
-    private val handlers: HandlerRegistry<suspend (Server.Server) -> Unit>,
+    private val handlers: HandlerRegistry<(Server.Server) -> Unit>,
     private val scheduleDelayed: (UInt, ULong) -> UInt = Scheduler::scheduleDelayedTask,
     private val scheduleRepeating: (UInt, ULong, ULong) -> UInt = Scheduler::scheduleRepeatingTask,
     private val cancelScheduled: (UInt) -> Unit = Scheduler::cancelTask,
@@ -32,7 +31,7 @@ class PluginTasks internal constructor(
         if (handler == null && !handlers.wasAllocated(handlerId)) {
             manual()
         } else {
-            server.use { if (handler != null) runCallback { handler(it) } }
+            server.use { if (handler != null) handler(it) }
         }
     }
 
@@ -48,15 +47,15 @@ class PluginTasks internal constructor(
      * @return a handle that may be used to cancel the pending task
      * @throws IllegalStateException if the plugin has unloaded
      */
-    fun afterTicks(delayTicks: ULong, action: suspend (Server.Server) -> Unit): ScheduledTask {
-        check(!closed) { "Cannot schedule tasks after plugin unload" }
+    fun afterTicks(delayTicks: ULong, action: (Server.Server) -> Unit): ScheduledTask {
+        check(!closed) { "Cannot schedule tasks after the plugin has unloaded" }
         var handlerId = 0u
         var finished = false
 
-        // Register before calling the host so an immediate callback can find the handler.
+        // Store the callback before scheduling because Pumpkin may call it immediately.
         handlerId = handlers.add { server ->
             if (!finished) {
-                // Retire the handler before user code runs, even if that code throws or reenters.
+                // Remove the callback before running the action so it cannot run twice.
                 finished = true
                 handlers.remove(handlerId)
                 activeTasks.remove(handlerId)
@@ -64,7 +63,7 @@ class PluginTasks internal constructor(
             }
         }
 
-        // Pumpkin's task ID is for cancellation. Our handler ID is for callback dispatch.
+        // Pumpkin's task ID cancels the task. The handler ID identifies its callback.
         val taskId = try {
             scheduleDelayed(handlerId, delayTicks)
         } catch (failure: Throwable) {
@@ -76,7 +75,7 @@ class PluginTasks internal constructor(
 
         val task = ScheduledTask {
             if (!finished) {
-                // Mark it finished before calling the host, which may reenter the plugin.
+                // Mark the task finished first because cancellation can call back into the plugin.
                 finished = true
                 activeTasks.remove(handlerId)
                 try {
@@ -118,7 +117,7 @@ class PluginTasks internal constructor(
      *
      * @param periodTicks positive number of ticks between runs
      * @param delayTicks number of ticks before the first run, defaulting to one period
-     * @param action action to execute once the delay has elapsed
+     * @param action action to execute on each run
      * @return a handle for stopping future runs
      * @throws IllegalArgumentException if [periodTicks] is zero
      * @throws IllegalStateException if the plugin has unloaded
@@ -126,10 +125,10 @@ class PluginTasks internal constructor(
     fun repeatEveryTicks(
         periodTicks: ULong,
         delayTicks: ULong = periodTicks,
-        action: suspend (Server.Server) -> Unit,
+        action: (Server.Server) -> Unit,
     ): ScheduledTask {
-        check(!closed) { "Cannot schedule tasks after plugin unload" }
-        require(periodTicks > 0uL) { "Repeating task period must be greater than zero" }
+        check(!closed) { "Cannot schedule tasks after the plugin has unloaded" }
+        require(periodTicks > 0uL) { "Repeating tasks need a period greater than zero" }
 
         var handlerId = 0u
         var finished = false
@@ -155,7 +154,7 @@ class PluginTasks internal constructor(
 
         val task = ScheduledTask {
             if (!finished) {
-                // Retire first: cancellation can synchronously call back into the plugin.
+                // Remove the callback first because cancellation can call back into the plugin.
                 finished = true
                 activeTasks.remove(handlerId)
                 handlers.remove(handlerId)
@@ -176,6 +175,7 @@ class PluginTasks internal constructor(
      * Prevents new tasks, releases callbacks and attempts to cancel every pending task.
      *
      * Cancellation failures do not prevent the remaining tasks from being cancelled.
+     *
      * @return the first failure, with later failures attached as suppressed exceptions
      */
     internal fun close(): Result<Unit> {

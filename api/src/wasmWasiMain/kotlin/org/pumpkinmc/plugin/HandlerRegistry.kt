@@ -7,14 +7,14 @@ internal class HandlerRegistry<T> {
     private val firstId = 0x8000_0000u
     private var nextId = firstId
 
-    /** Includes removed handlers, so late callbacks can be recognized and ignored. */
+    /** Checks whether this ID was allocated, including IDs whose callbacks were removed. */
     fun wasAllocated(id: UInt): Boolean =
         id in firstId..<nextId
 
-    /** Allocates a fresh ID. Removed IDs are never reused. */
+    /** Assigns a new ID. Removed IDs are never reused. */
     fun add(handler: T): UInt {
         check(nextId != UInt.MAX_VALUE) {
-            "Handler IDs exhausted"
+            "No callback IDs are left"
         }
         val id = nextId++
         handlers[id] = handler

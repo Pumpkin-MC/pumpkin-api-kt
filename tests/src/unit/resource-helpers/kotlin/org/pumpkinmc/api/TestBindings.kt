@@ -1,6 +1,6 @@
 package org.pumpkinmc.api
 
-// Model owning-handle transfer and idempotent close, without importing the Wasm ABI.
+// These test bindings track handle transfers and repeated closes without the Wasm ABI.
 open class Resource : AutoCloseable {
     var owned = true
     var drops = 0

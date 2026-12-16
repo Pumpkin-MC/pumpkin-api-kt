@@ -6,10 +6,10 @@ import org.pumpkinmc.api.World
 /**
  * Implement this interface to define the conditions and lifecycle callbacks for a custom mob goal.
  *
- * Every callback is a `suspend` function so goals carry over to the async v0.2 ABI. Under
- * v0.1 a callback must finish without suspending. Implement [canStart], then override the callbacks your goal needs. Managed goal
- * callbacks close their server and entity handles on return. Use those handles
- * for the current call only.
+ * Implement [canStart], then override the callbacks your goal needs.
+ * Callbacks run synchronously and must finish before returning to Pumpkin.
+ * The helper closes the server and entity handles after each callback.
+ * Do not keep those handles for later use.
  */
 interface AiGoal {
     /**
@@ -17,7 +17,7 @@ interface AiGoal {
      *
      * @return `true` when the goal is ready to run
      */
-    suspend fun canStart(server: Server.Server, entity: World.Entity): Boolean
+    fun canStart(server: Server.Server, entity: World.Entity): Boolean
 
     /**
      * Checks whether a running goal should keep running.
@@ -27,21 +27,21 @@ interface AiGoal {
      *
      * @return `true` to keep the goal running
      */
-    suspend fun shouldContinue(server: Server.Server, entity: World.Entity): Boolean = canStart(server, entity)
+    fun shouldContinue(server: Server.Server, entity: World.Entity): Boolean = canStart(server, entity)
 
     /**
      * Pumpkin calls this method when it starts this goal.
      *
      * Use this to set up state needed by [tick]. The default does nothing.
      */
-    suspend fun start(server: Server.Server, entity: World.Entity) = Unit
+    fun start(server: Server.Server, entity: World.Entity) = Unit
 
     /**
      * Pumpkin calls this method while the goal is running.
      *
      * Put the goal's ongoing behavior here. The default does nothing.
      */
-    suspend fun tick(server: Server.Server, entity: World.Entity) = Unit
+    fun tick(server: Server.Server, entity: World.Entity) = Unit
 
     /**
      * Pumpkin calls this method when it stops the goal while its registration is enabled.
@@ -49,11 +49,11 @@ interface AiGoal {
      * Release per-run state here. Disabling the registration does not call [stop],
      * so perform any needed teardown before disabling it. The default does nothing.
      */
-    suspend fun stop(server: Server.Server, entity: World.Entity) = Unit
+    fun stop(server: Server.Server, entity: World.Entity) = Unit
 }
 
 /**
- * This handle controls the Kotlin callbacks attached to a mob goal.
+ * Controls the Kotlin callbacks for a custom mob goal.
  *
  * Disabling the handle stops local dispatch. It does not remove the host's goal.
  */

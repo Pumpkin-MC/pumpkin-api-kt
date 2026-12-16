@@ -3,7 +3,7 @@ package org.pumpkinmc.plugin
 import org.pumpkinmc.api.Server
 
 private class FakeScheduler {
-    val handlers = HandlerRegistry<suspend (Server.Server) -> Unit>()
+    val handlers = HandlerRegistry<(Server.Server) -> Unit>()
     var server = Server.Server()
         private set
     val cancelled = mutableListOf<UInt>()

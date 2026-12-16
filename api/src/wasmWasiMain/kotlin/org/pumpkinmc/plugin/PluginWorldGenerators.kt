@@ -5,8 +5,7 @@ import org.pumpkinmc.api.World
 /**
  * Generates a world's biomes, terrain, surface and features.
  *
- * [generate] is `suspend` so generators carry over to the async v0.2 ABI. Under v0.1 it must
- * finish without suspending.
+ * [generate] runs synchronously and must finish before returning to Pumpkin.
  *
  * A custom generator replaces the world's terrain generator. It must supply the
  * phases its terrain needs. An empty callback does not run Pumpkin's default
@@ -22,18 +21,15 @@ interface WorldGenerator {
      * @param phase generation phase requested by Pumpkin
      * @param chunk buffer to read and update for this phase
      */
-    suspend fun generate(phase: World.GenerationPhase, chunk: World.ChunkBuffer)
+    fun generate(phase: World.GenerationPhase, chunk: World.ChunkBuffer)
 }
 
 /**
  * Creates a [WorldGenerator] from a lambda.
- *
- * This is a function rather than a `fun interface` because Kotlin's SAM conversion is not
- * reliable for interfaces whose single method is `suspend`.
  */
-fun WorldGenerator(block: suspend (phase: World.GenerationPhase, chunk: World.ChunkBuffer) -> Unit): WorldGenerator =
+fun WorldGenerator(block: (phase: World.GenerationPhase, chunk: World.ChunkBuffer) -> Unit): WorldGenerator =
     object : WorldGenerator {
-        override suspend fun generate(phase: World.GenerationPhase, chunk: World.ChunkBuffer) = block(phase, chunk)
+        override fun generate(phase: World.GenerationPhase, chunk: World.ChunkBuffer) = block(phase, chunk)
     }
 
 /**
@@ -41,7 +37,7 @@ fun WorldGenerator(block: suspend (phase: World.GenerationPhase, chunk: World.Ch
  *
  * Installed generators can outlive plugin unload because Pumpkin retains the
  * component through the world. Keep their state usable until the host releases
- * that component. Ordinary unload cleanup must not dispose of required state.
+ * that component. Do not release state these callbacks still need during plugin cleanup.
  */
 class PluginWorldGenerators internal constructor(
     private val installGenerator: (World.World, UInt) -> Unit = { world, id -> world.setChunkGenerator(id) },
@@ -65,7 +61,7 @@ class PluginWorldGenerators internal constructor(
      * @throws IllegalStateException if the plugin has unloaded
      */
     fun install(world: World.World, generator: WorldGenerator) {
-        check(!closed) { "Cannot install world generators after plugin unload." }
+        check(!closed) { "Cannot install world generators after the plugin has unloaded" }
         // The host can invoke generation before the installation call returns.
         val id = generators.add(generator)
         try {
@@ -88,9 +84,9 @@ class PluginWorldGenerators internal constructor(
         }
         chunk.use {
             val generator = checkNotNull(generators[id]) {
-                "World generator $id is no longer available."
+                "World generator $id is no longer available"
             }
-            runCallback { generator.generate(phase, chunk) }
+            generator.generate(phase, chunk)
         }
     }
 

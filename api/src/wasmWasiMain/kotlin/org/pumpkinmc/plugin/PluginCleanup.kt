@@ -1,7 +1,7 @@
 package org.pumpkinmc.plugin
 
 /**
- * This helper manages cleanup actions owned by your plugin.
+ * Runs cleanup actions for resources owned by your plugin.
  *
  * Register actions with [onCleanup] for state that needs an explicit release,
  * such as an external registration or a plugin cache. Actions run after the
@@ -15,8 +15,8 @@ class PluginCleanup internal constructor() {
      * Registers [action] to run during plugin cleanup.
      *
      * Actions run in reverse registration order, so a resource can be released
-     * before something it depends on. Keep the returned handle when the resource
-     * might be finished with earlier. Closing it runs the action immediately.
+     * before something it depends on. Keep the returned handle if you need
+     * to release the resource before unload. Closing it runs the action immediately.
      *
      * Each action runs at most once, even if it throws. A failed action does not
      * prevent the remaining actions from running.
@@ -26,7 +26,7 @@ class PluginCleanup internal constructor() {
      * @throws IllegalStateException if plugin cleanup has already started
      */
     fun onCleanup(action: () -> Unit): CleanupHandle {
-        check(!closed) { "Cannot register cleanup after plugin cleanup" }
+        check(!closed) { "Cannot add cleanup actions once cleanup has started" }
         lateinit var handle: CleanupHandle
         handle = CleanupHandle {
             actions.remove(handle)
@@ -61,7 +61,7 @@ class PluginCleanup internal constructor() {
 }
 
 /**
- * This handle lets you run a registered cleanup action early with [close].
+ * Runs a registered cleanup action when [close] is called.
  *
  * The action is removed from the plugin's pending cleanup when it runs.
  */
@@ -82,7 +82,7 @@ class CleanupHandle internal constructor(private var action: (() -> Unit)?) : Au
 /**
  * Combines a callback result with its cleanup result.
  *
- * A callback failure stays primary. A distinct cleanup failure is attached to it
+ * Keeps the original callback error. A separate cleanup error is attached to it
  * as a suppressed exception. If only cleanup failed, that failure is returned.
  *
  * @return the callback failure, cleanup failure, or success

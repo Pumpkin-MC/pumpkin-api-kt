@@ -23,9 +23,8 @@ class PluginAiGoals internal constructor(
      * The mob handle remains yours. Keep the returned registration if the goal should
      * stop receiving Kotlin callbacks before plugin unload.
      *
-     * Disabling a registration leaves the host's goal entry in place. This helper
-     * never calls `clearAiGoals()`: that would remove every goal on the mob, including
-     * ones this plugin did not add.
+     * Disabling a registration leaves the host's goal entry in place. The helper does not
+     * call `clearAiGoals()` because it would also remove goals added by other code.
      *
      * @param mob mob receiving the custom goal
      * @param priority priority passed to Pumpkin's goal selector
@@ -34,7 +33,7 @@ class PluginAiGoals internal constructor(
      * @throws IllegalStateException if the plugin has unloaded
      */
     fun attach(mob: World.Mob, priority: UByte, goal: AiGoal): AiGoalRegistration {
-        check(!closed) { "Cannot attach AI goals after plugin unload" }
+        check(!closed) { "Cannot attach AI goals after the plugin has unloaded" }
         val id = handlers.add(goal)
         try {
             attachToHost(mob, priority, id)
@@ -67,13 +66,13 @@ class PluginAiGoals internal constructor(
         server: Server.Server,
         entity: World.Entity,
         retired: T,
-        callback: suspend (AiGoal) -> T,
+        callback: (AiGoal) -> T,
         manual: () -> T,
     ): T {
         val goal = handlers[id]
         if (goal == null && !handlers.wasAllocated(id)) return manual()
-        // These exports transfer owned resource handles. Generated bindings do not drop them.
-        return server.use { entity.use { if (goal == null) retired else runCallback { callback(goal) } } }
+        // These callbacks own the handles. The generated bindings do not close them.
+        return server.use { entity.use { if (goal == null) retired else callback(goal) } }
     }
 
     /**

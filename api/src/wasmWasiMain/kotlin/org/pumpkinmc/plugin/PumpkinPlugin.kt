@@ -63,7 +63,7 @@ abstract class PumpkinPlugin {
     /** This helper assigns callback IDs and dispatches custom world generation requests. */
     val worldGenerators = PluginWorldGenerators()
 
-    internal val taskHandlers = HandlerRegistry<suspend (Server.Server) -> Unit>()
+    internal val taskHandlers = HandlerRegistry<(Server.Server) -> Unit>()
     internal val eventHandlers = HandlerRegistry<suspend (Server.Server, Event.Event) -> Event.Event>()
 
     /** Use this helper to message other plugins and answer messages sent to this one. */

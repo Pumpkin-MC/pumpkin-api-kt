@@ -13,14 +13,14 @@ dependencies {
 }
 
 val helperSources = mapOf(
-    "repeating-tasks" to listOf("SuspendDriver.kt", "PluginTasks.kt", "ScheduledTask.kt", "HandlerRegistry.kt"),
+    "repeating-tasks" to listOf("PluginTasks.kt", "ScheduledTask.kt", "HandlerRegistry.kt"),
     "event-listeners" to listOf("SuspendDriver.kt", "EventKind.kt", "PluginEvents.kt", "EventListener.kt", "HandlerRegistry.kt"),
     "commands" to listOf("SuspendDriver.kt", "PluginCommands.kt", "HandlerRegistry.kt"),
-    "ai-goals" to listOf("SuspendDriver.kt", "AiGoal.kt", "PluginAiGoals.kt", "HandlerRegistry.kt"),
-    "world-generators" to listOf("SuspendDriver.kt", "PluginWorldGenerators.kt", "HandlerRegistry.kt"),
+    "ai-goals" to listOf("AiGoal.kt", "PluginAiGoals.kt", "HandlerRegistry.kt"),
+    "world-generators" to listOf("PluginWorldGenerators.kt", "HandlerRegistry.kt"),
     "ipc" to listOf("SuspendDriver.kt", "PluginIpc.kt"),
     "resource-helpers" to listOf("InventoryExtensions.kt"),
-    "lifecycle" to listOf("SuspendDriver.kt", "CallbackErrors.kt", "PluginCleanup.kt", "PumpkinPlugin.kt", "PluginTasks.kt", "ScheduledTask.kt", "HandlerRegistry.kt"),
+    "lifecycle" to listOf("CallbackErrors.kt", "PluginCleanup.kt", "PumpkinPlugin.kt", "PluginTasks.kt", "ScheduledTask.kt", "HandlerRegistry.kt"),
 )
 
 // Shared doubles are added only to the suites that compile production code needing them.
