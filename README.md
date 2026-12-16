@@ -31,7 +31,7 @@ In `build.gradle.kts`:
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
-    kotlin("multiplatform") version "2.4.0"
+    kotlin("multiplatform") version "2.5.0"
     id("org.pumpkinmc.plugin") version "<plugin-version>"
 }
 
@@ -102,15 +102,14 @@ For example, a typed listener that cancels spam chat looks like this:
 ```kotlin
 events.listen(context, Events.PlayerChatEvent, blocking = true) { _, chat ->
     if (chat.message.contains("spam")) chat.cancelled = true
-    chat
 }
 ```
 
-Callback handlers are `suspend` functions, so plugin code written today also fits the async v0.2 ABI. Under v0.1 a callback must finish without actually suspending. One that does is logged as an error and treated as a failure.
+Lifecycle, task, event and AI callbacks use ordinary Kotlin functions. Command executors and IPC handlers accept suspending lambdas so Pumpkin can deliver a nested message while a caller waits for a reply. You can call `ipc.send` directly inside either lambda. A helper that calls it must be a `suspend fun`.
 
-An exception thrown from a callback, or a callback you did not implement, never traps the plugin. The bridge logs the error, closes the handles it was given, and returns a harmless result: events pass through unchanged, commands fail, goals do not run and suggestions are empty.
+The bridge catches Kotlin callback exceptions, logs them and releases callback handles. A failed event listener skips the write-back. Failed commands return an error, goal checks return false and suggestion handlers return an empty list.
 
-Pumpkin's v0.1 WIT has no operations to unregister events, commands, AI goals or world generators. Closing a listener or goal handle stops its Kotlin callbacks, but the host registration stays until the plugin unloads.
+Pumpkin's v0.2.1 WIT has no operations to unregister events, commands, AI goals or world generators. Closing a listener or goal handle stops its Kotlin callbacks, but the host registration stays until the plugin unloads.
 
 Keep `metadata()` and your plugin's constructor free of host calls. Pumpkin may read the metadata before `onLoad`.
 
@@ -138,9 +137,13 @@ package org.pumpkinmc.plugin
 internal fun createPlugin(): PumpkinPlugin = my_plugin.MyPlugin()
 ```
 
-This replaces the API's placeholder factory during consumer compilation. On the first exported callback, the API bridge constructs and caches your plugin instance. Later callbacks use the same instance. The package supplies the generator-specific `PluginRootFunctionsExportsImpl` and `MetadataImpl` bridges.
+This replaces the API's placeholder factory during consumer compilation. On the first exported callback, the API bridge constructs and caches your plugin instance. Later callbacks use the same instance. The package supplies the export bridges for lifecycle, metadata and GameTest callbacks.
 
 ## Server compatibility
+
+This SDK targets `pumpkin:plugin@0.2.1`. The build adapts Kotlin/Wasm’s `random_get` import to `wasi:random/random@0.3.0`. Other Preview 1 imports, including filesystem, clock and standard I/O calls, are unsupported by this adapter. Use Pumpkin’s logging API for plugin output.
+
+To register GameTests, implement `org.pumpkinmc.api.GametestCallbacks` on your plugin. The SDK forwards the five callbacks to that instance. A test handle is owned by the receiving plugin. An entity passed to a predicate is borrowed only for the call.
 
 Choose an API version compatible with your Pumpkin server. Errors such as `no export ... found`, `type-checking export func ...`, or missing imports indicate a possible mismatch between the plugin's packaged WIT and the server's contract. Update `pumpkin.apiVersion` to a compatible release and rebuild the component.
 
@@ -155,13 +158,15 @@ git submodule update --init --recursive
 ./gradlew :api:publishToMavenLocal :gradle-plugin:publishToMavenLocal
 ```
 
-To test these local packages in a consumer, add `mavenLocal()` before the other repositories in both `settings.gradle.kts`'s `pluginManagement.repositories` and `build.gradle.kts`'s `repositories`. Set both version placeholders to `0.1.2`. After republishing changes under that version, run `./gradlew build --refresh-dependencies` in the consumer.
+To test these local packages in a consumer, add `mavenLocal()` before the other repositories in both `settings.gradle.kts`'s `pluginManagement.repositories` and `build.gradle.kts`'s `repositories`. Set both version placeholders to `0.2.1`. After republishing changes under that version, run `./gradlew build --refresh-dependencies` in the consumer.
 
 The [example](example/) is a standalone consumer with its own Gradle wrapper. After publishing locally, run `./example/gradlew -p example build --refresh-dependencies`, or open `example/` as a Gradle project in IntelliJ. The output is `example/build/pumpkin-example.wasm`.
 
 The root build checks `api` and `gradle-plugin` automatically.
 
-Build tool pins live in `gradle/tool-versions.properties`.
+Build tool pins live in [gradle/tool-versions.properties](gradle/tool-versions.properties).
+
+The SDK temporarily uses [Phoenixxo/kotlin-wit-bindgen-pumpkin](https://github.com/Phoenixxo/kotlin-wit-bindgen-pumpkin) until [Kotlin/wit-bindgen#23](https://github.com/Kotlin/wit-bindgen/pull/23) merges upstream. After the merge, set `witBindgenRepository` back to `https://github.com/Kotlin/wit-bindgen` and pin `witBindgenRevision` to a commit containing the merge. Regenerate the bindings and run the [live tests](tests/README.md), including nested IPC, before removing the temporary pin.
 
 Gradle checks restored executables before reusing them.
 
