@@ -4,6 +4,7 @@ import kotlin.test.*
 import kotlinx.coroutines.runBlocking
 import org.pumpkinmc.api.Command
 import org.pumpkinmc.api.Context
+import org.pumpkinmc.api.Logging
 import org.pumpkinmc.api.Server
 import org.pumpkinmc.api.runtime.ComponentException
 
@@ -33,6 +34,11 @@ class PluginCommandsTest {
         }
     }
 
+    @BeforeTest fun resetLogs() {
+        Logging.messages.clear()
+        Logging.failure = null
+    }
+
     private val context = Context.Context()
     private fun PluginCommands.run(id: UInt): Result<Int> = runBlocking {
         dispatchExecution(id, Command.CommandSender(), Server.Server(), Command.ConsumedArgs()) { _, _, _ ->
@@ -50,6 +56,7 @@ class PluginCommandsTest {
         assertEquals(0, host.commands.single().drops)
         assertEquals(0, host.nodes.single().drops)
         assertTrue(context.owned)
+        assertTrue(Logging.messages.isEmpty())
     }
 
     @Test fun `failed registration retires callbacks without reusing their IDs`() {
@@ -119,7 +126,7 @@ class PluginCommandsTest {
         assertEquals(1, host.nodes.single().drops)
     }
 
-    @Test fun `managed inputs close even when callback throws and failure is encodable`() = runBlocking<Unit> {
+    @Test fun `a throwing executor logs once and closes all inputs`() = runBlocking<Unit> {
         val host = Host()
         val commands = PluginCommands(host)
         commands.register(context, listOf("example"), "", "") {
@@ -131,7 +138,31 @@ class PluginCommandsTest {
         val result = commands.dispatchExecution(host.executions.single(), sender, server, args) { _, _, _ -> error("Manual") }
         val error = assertIs<ComponentException>(result.exceptionOrNull())
         assertIs<Command.CommandError.CommandFailed>(error.value)
+        assertEquals("ERROR: Plugin callback handleCommand failed: User callback failed", Logging.messages.single())
         assertEquals(listOf(1, 1, 1), listOf(sender.drops, server.drops, args.drops))
+    }
+
+    @Test fun `an unexpected failure returned by an executor is logged once`() {
+        val host = Host()
+        val commands = PluginCommands(host)
+        commands.register(context, listOf("example"), "", "") {
+            executes { _, _, _ -> Result.failure(IllegalStateException("Storage unavailable")) }
+        }
+        val failure = assertIs<ComponentException>(commands.run(host.executions.single()).exceptionOrNull())
+        assertIs<Command.CommandError.CommandFailed>(failure.value)
+        assertEquals("ERROR: Plugin callback handleCommand failed: Storage unavailable", Logging.messages.single())
+    }
+
+    @Test fun `typed command failures pass through without logging`() {
+        val host = Host()
+        val commands = PluginCommands(host)
+        val expected = commandFailure(Command.CommandError.PermissionDenied)
+        commands.register(context, listOf("example"), "", "") {
+            executes { _, _, _ -> expected }
+        }
+        val result = commands.run(host.executions.single())
+        assertSame(expected.exceptionOrNull(), result.exceptionOrNull())
+        assertTrue(Logging.messages.isEmpty())
     }
 
     @Test fun `manual callbacks keep ownership and typed failures pass through`() = runBlocking<Unit> {

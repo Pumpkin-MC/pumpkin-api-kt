@@ -146,6 +146,7 @@ class PluginCommands internal constructor(
                         if (failure == null || failure is ComponentException && failure.value is Command.CommandError) {
                             result
                         } else {
+                            reportCallbackFailure("handleCommand", failure)
                             commandFailure(Command.CommandError.CommandFailed(Text.TextComponent.text("The command failed")))
                         }
                     }

@@ -16,16 +16,13 @@ dependencies {
 val helperSources = mapOf(
     "repeating-tasks" to listOf("PluginTasks.kt", "ScheduledTask.kt", "HandlerRegistry.kt"),
     "event-listeners" to listOf("EventKind.kt", "PluginEvents.kt", "EventListener.kt", "HandlerRegistry.kt"),
-    "commands" to listOf("PluginCommands.kt", "HandlerRegistry.kt"),
+    "commands" to listOf("CallbackErrors.kt", "PluginCommands.kt", "HandlerRegistry.kt"),
     "ai-goals" to listOf("AiGoal.kt", "PluginAiGoals.kt", "HandlerRegistry.kt"),
     "world-generators" to listOf("PluginWorldGenerators.kt", "HandlerRegistry.kt"),
     "ipc" to listOf("PluginIpc.kt"),
     "resource-helpers" to listOf("InventoryExtensions.kt"),
     "lifecycle" to listOf("CallbackErrors.kt", "GametestCallbacksImpl.kt", "PluginCleanup.kt", "PumpkinPlugin.kt", "PluginTasks.kt", "ScheduledTask.kt", "HandlerRegistry.kt"),
 )
-
-// Include shared test bindings only in the suites that need them.
-val sharedDoubles = mapOf("lifecycle" to listOf("org/pumpkinmc/api/Logging.kt"))
 
 // The test bindings use the same class names but track different behavior.
 // Give each suite its own classpath so those bindings do not clash.
@@ -39,7 +36,7 @@ val unitTests = helperSources.mapNotNull { (area, files) ->
     kotlin.sourceSets.named(suiteName) {
         kotlin.setSrcDirs(listOf(directory, "../api/src/wasmWasiMain/kotlin", "src/unit/shared/kotlin"))
         kotlin.include(files.map { "org/pumpkinmc/plugin/$it" })
-        kotlin.include(sharedDoubles[area].orEmpty())
+        if ("CallbackErrors.kt" in files) kotlin.include("org/pumpkinmc/api/Logging.kt")
         kotlin.include(fileTree(directory).matching { include("**/*.kt") }.files.map { it.relativeTo(directory).invariantSeparatorsPath })
     }
     tasks.register<Test>("${suiteName}Test") {
