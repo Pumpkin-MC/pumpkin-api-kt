@@ -1,7 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    `kotlin-dsl`
+    alias(libs.plugins.kotlinJvm)
+    alias(libs.plugins.kotlinSamWithReceiver)
     `java-gradle-plugin`
     alias(libs.plugins.mavenPublish)
 }
@@ -40,7 +41,13 @@ tasks.processResources {
 }
 
 dependencies {
-    compileOnly("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+    compileOnly(gradleKotlinDsl())
+    compileOnly(libs.kotlin.gradle.plugin)
+}
+
+// Keep Gradle action lambdas scoped to the task or configuration they configure.
+samWithReceiver {
+    annotation("org.gradle.api.HasImplicitReceiver")
 }
 
 java {

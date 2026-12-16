@@ -12,6 +12,12 @@ pluginManagement {
     }
 }
 
+dependencyResolutionManagement {
+    versionCatalogs {
+        create("libs") { from(files("../gradle/libs.versions.toml")) }
+    }
+}
+
 rootProject.name = "pumpkin-kotlin-tests"
 
 // The JVM helper suites can run before the SDK and its Gradle plugin have been published.

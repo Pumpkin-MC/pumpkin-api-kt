@@ -2,7 +2,7 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.TestReport
 
 plugins {
-    kotlin("jvm") version "2.5.0"
+    alias(libs.plugins.kotlinJvm)
 }
 
 repositories { mavenCentral() }
