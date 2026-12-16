@@ -43,6 +43,7 @@ val witDirectory = rootProject.layout.projectDirectory.dir("wit/v0.1")
 val toolVersions = Properties().apply {
     load(providers.fileContents(rootProject.layout.projectDirectory.file("gradle/tool-versions.properties")).asText.get().reader())
 }
+val witBindgenRepository = toolVersions.getProperty("witBindgenRepository")
 val witBindgenRevision = toolVersions.getProperty("witBindgenRevision")
 val witBindgenDirectory = layout.projectDirectory.dir("tools/wit-bindgen/$witBindgenRevision")
 val witBindgen = witBindgenDirectory.file("bin/wit-bindgen$executableSuffix")
@@ -52,13 +53,14 @@ val installWitBindgen by tasks.registering(Exec::class) {
     group = "build setup"
     description = "Installs Pumpkin's pinned Kotlin binding generator."
 
+    inputs.property("repository", witBindgenRepository)
     inputs.property("revision", witBindgenRevision)
     outputs.dir(witBindgenDirectory)
 
     onlyIf("the pinned binding generator is not already installed") {
         val manifest = witBindgenDirectory.file(".crates.toml").asFile
         val matchesRevision = manifest.isFile &&
-            manifest.readText().contains("git+https://github.com/Kotlin/wit-bindgen?rev=$witBindgenRevision#$witBindgenRevision)")
+            manifest.readText().contains("git+$witBindgenRepository?rev=$witBindgenRevision#$witBindgenRevision)")
         val usable = matchesRevision && witBindgen.asFile.isFile && runCatching {
             val process = ProcessBuilder(witBindgen.asFile.absolutePath, "--version")
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
@@ -76,7 +78,7 @@ val installWitBindgen by tasks.registering(Exec::class) {
         "install",
         "wit-bindgen-cli",
         "--force",
-        "--git", "https://github.com/Kotlin/wit-bindgen",
+        "--git", witBindgenRepository,
         "--rev", witBindgenRevision,
         "--locked",
         "--root", witBindgenDirectory.asFile.absolutePath,
@@ -178,7 +180,7 @@ kotlin {
     }
 }
 
-tasks.named<Jar>("wasmWasiSourcesJar") {
+tasks.withType<Jar>().matching { it.name == "wasmWasiSourcesJar" }.configureEach {
     from(rootProject.layout.projectDirectory.dir("wit/v0.1")) {
         into("wit/v0.1")
     }

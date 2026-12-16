@@ -37,6 +37,7 @@ jobs:
         id: tools
         run: |
           while IFS='=' read -r name version; do
+            [[ -z "$name" || "$name" == \#* ]] && continue
             echo "$name=$version" >> "$GITHUB_OUTPUT"
           done < gradle/tool-versions.properties
 
