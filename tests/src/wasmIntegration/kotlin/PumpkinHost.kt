@@ -1,3 +1,4 @@
+import java.io.IOException
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -61,14 +62,22 @@ internal class PumpkinHost(private val expectedError: String? = null) {
             }
         } finally {
             if (process.isAlive) {
-                runCatching { command("stop") }
+                try {
+                    command("stop")
+                } catch (_: IOException) {
+                    // Pumpkin may have closed stdin before exiting.
+                }
                 if (!process.waitFor(10, TimeUnit.SECONDS)) {
                     process.descendants().forEach { it.destroyForcibly() }
                     process.destroyForcibly()
                     process.waitFor(10, TimeUnit.SECONDS)
                 }
             }
-            runCatching { console.close() }
+            try {
+                console.close()
+            } catch (_: IOException) {
+                // Closing a broken pipe must not mask the test failure.
+            }
         }
     }
 
