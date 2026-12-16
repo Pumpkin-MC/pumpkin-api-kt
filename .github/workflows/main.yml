@@ -97,7 +97,7 @@ jobs:
 
       - name: Upload test reports and server logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kotlin-test-reports
           path: |
@@ -135,7 +135,7 @@ jobs:
           cp gradle-plugin/build/libs/pumpkin-api-kt-gradle-plugin-*[0-9].jar artifacts/pumpkin-api-kt-gradle-plugin-${ARTIFACT_ID}.jar
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kotlin-dist
           path: artifacts/*
