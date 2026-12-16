@@ -70,3 +70,41 @@ tasks.named<Test>("test") {
 }
 
 tasks.named("check") { dependsOn("unitTest") }
+
+if (findProject(":component") != null) {
+    val integration = sourceSets.create("wasmIntegration")
+    configurations[integration.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
+    configurations[integration.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())
+    kotlin.sourceSets.named(integration.name) {
+        kotlin.setSrcDirs(listOf("src/wasmIntegration/kotlin"))
+    }
+    val serverExecutable = providers.gradleProperty("pumpkinServerExecutable")
+        .orElse(providers.environmentVariable("PUMPKIN_SERVER_EXECUTABLE"))
+    tasks.register<Test>("wasmIntegrationTest") {
+        group = "verification"
+        description = "Loads the built component into Pumpkin and verifies host callbacks and unload cleanup."
+        dependsOn(":component:validatePluginRelease", ":component-peer:validatePluginRelease")
+        testClassesDirs = integration.output.classesDirs
+        classpath = integration.runtimeClasspath
+        useJUnitPlatform()
+        maxParallelForks = 1
+        // A server boot is an integration check, even when its component did not change.
+        outputs.upToDateWhen { false }
+        doFirst {
+            require(serverExecutable.isPresent) {
+                "Set -PpumpkinServerExecutable=/absolute/path/to/pumpkin or PUMPKIN_SERVER_EXECUTABLE to run the Wasm host tests."
+            }
+            val executable = file(serverExecutable.get()).absoluteFile
+            require(executable.isFile && executable.canExecute()) { "Pumpkin executable is missing or not executable: $executable" }
+            systemProperty("pumpkin.serverExecutable", executable.absolutePath)
+            systemProperty("pumpkin.component", project(":component").layout.buildDirectory.file("component.wasm").get().asFile.absolutePath)
+            systemProperty("pumpkin.peerComponent", project(":component-peer").layout.buildDirectory.file("component-peer.wasm").get().asFile.absolutePath)
+            systemProperty("pumpkin.integrationDirectory", layout.buildDirectory.dir("wasm-integration").get().asFile.absolutePath)
+        }
+    }
+    tasks.register("verifyAll") {
+        group = "verification"
+        description = "Runs unit tests, component validation and live Pumpkin integration tests."
+        dependsOn("unitTest", "wasmIntegrationTest")
+    }
+}
