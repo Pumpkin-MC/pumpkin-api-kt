@@ -141,7 +141,9 @@ This replaces the API's placeholder factory during consumer compilation. On the 
 
 ## Server compatibility
 
-This SDK targets `pumpkin:plugin@0.2.1`. The build adapts Kotlin/Wasm’s `random_get` import to `wasi:random/random@0.3.0`. Other Preview 1 imports, including filesystem, clock and standard I/O calls, are unsupported by this adapter. Use Pumpkin’s logging API for plugin output.
+The Kotlin SDK targets `pumpkin:plugin@0.2.1`. CI runs the [test plugins](tests/README.md) on the [latest stable Pumpkin release](https://github.com/Pumpkin-MC/Pumpkin/releases/latest). A plugin can run on an older server if the server provides the imports it needs. For example, a plugin that calls `create-world-with-worker` needs a server that supports world generation workers.
+
+The build adapts Kotlin/Wasm’s `random_get` import to `wasi:random/random@0.3.0`. Other Preview 1 imports, including filesystem, clock and standard I/O calls, are unsupported by this adapter. Use Pumpkin’s logging API for plugin output.
 
 To register GameTests, implement `org.pumpkinmc.api.GametestCallbacks` on your plugin. The SDK forwards the five callbacks to that instance. A test handle is owned by the receiving plugin. An entity passed to a predicate is borrowed only for the call.
 
@@ -175,7 +177,7 @@ Gradle checks restored executables before reusing them.
 
 ### Updating the WIT
 
-API maintainers should update the `wit` submodule to the revision compatible with the target Pumpkin server, then regenerate and republish the API. Commit the updated submodule revision with any required callback changes so builds use the same contract.
+When updating the `wit` submodule, check the versioned function names in `api/build.gradle.kts` and adjust any callbacks whose signatures changed. Regenerate the bindings and run the [live tests](tests/README.md) before publishing the SDK.
 
 ## Attributions
 

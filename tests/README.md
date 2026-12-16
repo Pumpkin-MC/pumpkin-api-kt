@@ -23,20 +23,17 @@ Keep the variable set for the live tests. If you already published the SDK to Ma
 
 ## Run against Pumpkin
 
-Build the Pumpkin commit pinned by `pumpkinHostRevision` in [tool-versions.properties](../gradle/tool-versions.properties) with `cargo build --locked -p pumpkin`. From the SDK root, run the following commands with the path to that checkout.
+Download the [latest stable Pumpkin release](https://github.com/Pumpkin-MC/Pumpkin/releases/latest) for your platform and make the binary executable. From the SDK root, pass its path to Gradle.
 
 ```sh
-.github/scripts/check-host-wit.sh /path/to/Pumpkin/crates/pumpkin-plugin-wit/v0.2
-./gradlew -p tests wasmIntegrationTest \
-  -PpumpkinServerExecutable=/path/to/Pumpkin/target/debug/pumpkin
+./gradlew -p tests wasmIntegrationTest -PpumpkinServerExecutable=/path/to/pumpkin
 ```
 
-You can also set `PUMPKIN_SERVER_EXECUTABLE` or run `verifyAll` to include the JVM suites.
+Set `PUMPKIN_SERVER_EXECUTABLE` to reuse the same binary across runs. Run `./gradlew -p tests verifyAll` with that variable set to include the JVM tests.
 
-Each test starts a fresh server on loopback with its own directory under `tests/build/wasm-integration/`. The first plugin exercises task cancellation, typed events, commands and unload cleanup. Pumpkin keeps the command plugin’s library loaded until restart even after cleanup. The IPC test verifies binary messages, nested calls and error handling, then fully unloads a command-free peer and checks that further sends fail. It expects one logged exception from the peer.
+Each test starts a server on loopback in a fresh directory under `tests/build/wasm-integration/`.
 
-Inspect `server.log` in the test directory if a check fails. Set `PUMPKIN_LOAD_TIMEOUT_SECONDS` to change the default 900-second wait for a plugin to load.
+- The callback test checks task cancellation, typed events, commands and cleanup on unload. Pumpkin keeps the command plugin’s library loaded until the server restarts.
+- The IPC test sends binary messages and nested calls between two plugins. It checks error handling, unloads the peer and verifies that later sends fail. The peer deliberately throws one exception, which should appear once in the log.
 
-## CI
-
-The Wasm host integration job compares the SDK's WIT with the pinned host before building Pumpkin. Update the WIT submodule and host pin together. The workflow accepts a full commit SHA or branch in `pumpkin_revision` for manual compatibility checks. The SDK and the server must use matching `pumpkin:plugin@0.2.1` definitions.
+If a test fails, check `server.log` in its directory. Set `PUMPKIN_LOAD_TIMEOUT_SECONDS` to change the default 900-second wait for a plugin to load.

@@ -4,11 +4,6 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
-    inputs:
-      pumpkin_revision:
-        description: "Optional Pumpkin full commit SHA or branch for the live Wasm tests. Defaults to the pinned pumpkinHostRevision."
-        required: false
-        type: string
   workflow_run:
     types:
       - completed
@@ -34,7 +29,7 @@ jobs:
         with:
           submodules: true
 
-      - name: Set temporary build paths
+      - name: Set up a temporary Maven repository
         run: |
           echo "PUMPKIN_CI_REPOSITORY=$RUNNER_TEMP/pumpkin-maven" >> "$GITHUB_ENV"
 
@@ -46,7 +41,7 @@ jobs:
             echo "$name=$version" >> "$GITHUB_OUTPUT"
           done < gradle/tool-versions.properties
 
-      - name: Set up Java/Kotlin
+      - name: Set up Java
         uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -70,7 +65,8 @@ jobs:
           path: |
             example/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
             tests/component/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
-          key: ${{ runner.os }}-${{ runner.arch }}-wasm-tools-${{ steps.tools.outputs.wasmToolsVersion }}-example-and-tests
+            tests/component-peer/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-tools-${{ steps.tools.outputs.wasmToolsVersion }}
 
       - name: Clear old cached build artifacts
         run: |
@@ -79,18 +75,27 @@ jobs:
           rm -f api/build/libs/*
           rm -f gradle-plugin/build/libs/*
 
-      - name: Build and publish development packages
+      - name: Build the SDK and publish it to the temporary repository
         run: |
           ./gradlew :api:build :gradle-plugin:build :api:publishToMavenLocal :gradle-plugin:publishToMavenLocal \
             -Dmaven.repo.local="$PUMPKIN_CI_REPOSITORY" --build-cache --no-daemon
 
-      - name: Check Kotlin helper suites
-        run: ./gradlew -p tests unitTest --build-cache --no-daemon
+      - name: Download and verify the latest Pumpkin release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          gh release download --repo Pumpkin-MC/Pumpkin \
+            --pattern pumpkin-X64-Linux --pattern checksums.sha256
+          grep '  pumpkin-X64-Linux$' checksums.sha256 | sha256sum --check -
+          chmod +x pumpkin-X64-Linux
 
-      - name: Build and validate Kotlin test component
-        run: ./gradlew -p tests :component:check --refresh-dependencies --build-cache --no-daemon
+      - name: Run unit tests and load both test plugins in Pumpkin
+        env:
+          PUMPKIN_SERVER_EXECUTABLE: ${{ runner.temp }}/pumpkin-X64-Linux
+        run: ./gradlew -p tests verifyAll --build-cache --no-daemon
 
-      - name: Upload Kotlin test reports
+      - name: Upload test reports and server logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -98,12 +103,13 @@ jobs:
           path: |
             tests/build/reports/
             tests/build/test-results/
+            tests/build/wasm-integration/**/server.log
           if-no-files-found: ignore
 
-      - name: Build and validate example component
+      - name: Build and validate the example plugin
         run: ./example/gradlew -p example build --build-cache --no-daemon
 
-      - name: Set GITHUB_RELEASE_TAG & ARTIFACT_ID
+      - name: Choose the release tag and artifact names
         run: |
           set -eux
           if [[ '${{ github.ref }}' = refs/tags/v* ]]; then
@@ -118,7 +124,7 @@ jobs:
           echo "GITHUB_RELEASE_TAG=$tag" >> $GITHUB_ENV
           echo "ARTIFACT_ID=$artifactID" >> $GITHUB_ENV
 
-      - name: Copy & rename artifacts
+      - name: Prepare the SDK artifacts
         run: |
           set -eux
 
@@ -146,143 +152,3 @@ jobs:
           omitBody: true
           omitDraftDuringUpdate: true
           removeArtifacts: true
-
-  wasm-host:
-    name: Wasm host integration
-    permissions:
-      contents: read
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
-    # A cold run builds the Pumpkin host (up to about 25 minutes) before about 5 minutes of tests.
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          submodules: true
-
-      - name: Set temporary build paths
-        run: |
-          echo "PUMPKIN_CI_REPOSITORY=$RUNNER_TEMP/pumpkin-maven" >> "$GITHUB_ENV"
-
-      - name: Read pinned tool versions
-        id: tools
-        run: |
-          while IFS='=' read -r name version; do
-            [[ -z "$name" || "$name" == \#* ]] && continue
-            echo "$name=$version" >> "$GITHUB_OUTPUT"
-          done < gradle/tool-versions.properties
-
-      - name: Resolve the Pumpkin host revision
-        id: host
-        env:
-          INPUT_REVISION: ${{ inputs.pumpkin_revision }}
-          PINNED_REVISION: ${{ steps.tools.outputs.pumpkinHostRevision }}
-        run: |
-          set -euo pipefail
-          requested="${INPUT_REVISION:-$PINNED_REVISION}"
-          if [[ "$requested" =~ ^[0-9a-f]{40}$ ]]; then
-            sha="$requested"
-          else
-            sha="$(git ls-remote https://github.com/Pumpkin-MC/Pumpkin.git "refs/heads/$requested" | cut -f1)"
-          fi
-          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error title=Unknown Pumpkin revision::'$requested' is not a full commit SHA or a branch of Pumpkin-MC/Pumpkin."
-            exit 1
-          fi
-          echo "Using Pumpkin $sha (requested: $requested)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
-      # Only the WIT directory is needed to compare contracts, so this stays cheap even on a cache hit.
-      - name: Check out the host's WIT
-        uses: actions/checkout@v6
-        with:
-          repository: Pumpkin-MC/Pumpkin
-          ref: ${{ steps.host.outputs.sha }}
-          path: pumpkin-wit
-          sparse-checkout: crates/pumpkin-plugin-wit/v0.2
-          persist-credentials: false
-
-      - name: Check the pinned WIT matches the host
-        run: .github/scripts/check-host-wit.sh pumpkin-wit/crates/pumpkin-plugin-wit/v0.2
-
-      - name: Restore the Pumpkin host build
-        id: host-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: pumpkin-host-bin
-          key: pumpkin-host-${{ runner.os }}-${{ runner.arch }}-${{ steps.host.outputs.sha }}
-
-      - name: Check out Pumpkin
-        if: steps.host-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v6
-        with:
-          repository: Pumpkin-MC/Pumpkin
-          ref: ${{ steps.host.outputs.sha }}
-          path: pumpkin-host
-          submodules: true
-          persist-credentials: false
-
-      - name: Build Pumpkin
-        if: steps.host-cache.outputs.cache-hit != 'true'
-        working-directory: pumpkin-host
-        run: |
-          set -eux
-          rustup toolchain install stable --profile minimal
-          cargo build --locked -p pumpkin
-          mkdir -p "$GITHUB_WORKSPACE/pumpkin-host-bin"
-          cp target/debug/pumpkin "$GITHUB_WORKSPACE/pumpkin-host-bin/pumpkin"
-
-      # Saved right after the build, so a failing test run does not throw the build away.
-      - name: Save the Pumpkin host build
-        if: steps.host-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: pumpkin-host-bin
-          key: pumpkin-host-${{ runner.os }}-${{ runner.arch }}-${{ steps.host.outputs.sha }}
-
-      - name: Set up Java/Kotlin
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "25"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
-
-      - name: Cache binding generator
-        uses: actions/cache@v6
-        with:
-          path: api/tools/wit-bindgen/${{ steps.tools.outputs.witBindgenRevision }}
-          key: ${{ runner.os }}-${{ runner.arch }}-wit-bindgen-${{ steps.tools.outputs.witBindgenRevision }}
-
-      - name: Cache consumer tools
-        uses: actions/cache@v6
-        with:
-          path: |
-            tests/component/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
-            tests/component-peer/build/tools/wasm-tools/${{ steps.tools.outputs.wasmToolsVersion }}
-          key: ${{ runner.os }}-${{ runner.arch }}-wasm-tools-${{ steps.tools.outputs.wasmToolsVersion }}-live-tests
-
-      - name: Build and publish development packages
-        run: |
-          ./gradlew :api:publishToMavenLocal :gradle-plugin:publishToMavenLocal \
-            -Dmaven.repo.local="$PUMPKIN_CI_REPOSITORY" --build-cache --no-daemon
-
-      - name: Run live Wasm integration tests
-        env:
-          PUMPKIN_SERVER_EXECUTABLE: ${{ github.workspace }}/pumpkin-host-bin/pumpkin
-        run: ./gradlew -p tests wasmIntegrationTest --refresh-dependencies --build-cache --no-daemon
-
-      - name: Upload live test reports and server logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: wasm-host-integration-reports
-          path: |
-            tests/build/reports/
-            tests/build/test-results/
-            tests/build/wasm-integration/**/server.log
-          if-no-files-found: ignore
